@@ -1,0 +1,11 @@
+{
+  "name": "legal-ai-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "pages": "node walk.mjs",
+    "live": "node live.mjs",
+    "motion": "node motion.mjs"
+  },
+  "dependencies": { "playwright": "1.65.1" }
+}

@@ -1,0 +1,88 @@
+// Visits every page as guest, lawyer and client; records console errors, failed requests and screenshots.
+import { chromium } from 'playwright'
+import fs from 'node:fs'
+
+const BASE = process.env.BASE || 'http://localhost:5181'
+const OUT = new URL('./shots', import.meta.url).pathname
+fs.mkdirSync(OUT, { recursive: true })
+const problems = []
+
+async function watch(page, label) {
+  page.on('console', (m) => { if (m.type() === 'error' && !/favicon|WebSocket/.test(m.text())) problems.push(`[${label}] console: ${m.text().slice(0, 300)}`) })
+  page.on('pageerror', (e) => problems.push(`[${label}] pageerror: ${e.message.slice(0, 300)}`))
+  page.on('response', (r) => { if (r.status() === 404) problems.push('[' + label + '] 404 ' + r.url()); if (r.url().includes('/api/') && r.status() >= 500) problems.push(`[${label}] ${r.status()} ${r.url()}`) })
+}
+
+async function shot(page, name, { full = false } = {}) {
+  console.log('shot', name)
+  await page.waitForTimeout(700)
+  await page.screenshot({ path: `${OUT}/${name}.png`, fullPage: full })
+}
+
+async function signIn(page, email) {
+  await page.goto(`${BASE}/signin`)
+  await page.fill('input[type=email]', email)
+  await page.fill('input[type=password]', 'Demo@1234')
+  await page.click('button:has-text("Sign in")')
+  await page.waitForURL(/\/(lawyer|client)/, { timeout: 15000 })
+}
+
+const browser = await chromium.launch()
+try {
+  // guest
+  const ctx = await browser.newContext({ viewport: { width: 1360, height: 860 } })
+  const g = await ctx.newPage(); await watch(g, 'guest')
+  for (const [path, name] of [['/', 'home'], ['/for-clients', 'for-clients'], ['/for-lawyers', 'for-lawyers'], ['/lawyers', 'directory'], ['/guides', 'guides'], ['/signin', 'signin'], ['/signup', 'signup']]) {
+    await g.goto(BASE + path, { waitUntil: 'networkidle' })
+    await g.evaluate(async () => { for (let y = 0; y < document.body.scrollHeight; y += 500) { window.scrollTo({ top: y, behavior: 'instant' }); await new Promise((r) => setTimeout(r, 120)) } window.scrollTo({ top: 0, behavior: 'instant' }) })
+    await shot(g, `guest-${name}`, { full: path !== '/signin' && path !== '/signup' })
+  }
+  await g.goto(`${BASE}/lawyers`, { waitUntil: 'networkidle' })
+  await g.click('.lawyer-card >> nth=0'); await g.waitForURL(/lawyers\/adv-/); await shot(g, 'guest-lawyer-profile')
+  await g.goto(`${BASE}/guides`, { waitUntil: 'networkidle' }); await g.click('.card-link >> nth=0'); await shot(g, 'guest-guide')
+  await ctx.close()
+
+  // lawyer
+  const lc = await browser.newContext({ viewport: { width: 1360, height: 860 } })
+  const l = await lc.newPage(); await watch(l, 'lawyer')
+  await signIn(l, 'karthik.subramanian@demo.legalai.in')
+  for (const [path, name] of [['/lawyer', 'home'], ['/lawyer/requests', 'requests'], ['/lawyer/clients', 'clients'], ['/lawyer/cases', 'cases'], ['/lawyer/calendar', 'calendar'], ['/lawyer/messages', 'messages'], ['/lawyer/calls', 'calls'], ['/lawyer/documents', 'documents'], ['/lawyer/assistant', 'assistant'], ['/lawyer/assistant?tab=reminders', 'assistant-reminders'], ['/lawyer/assistant?tab=activity', 'assistant-activity'], ['/lawyer/guides', 'guides'], ['/lawyer/profile', 'profile']]) {
+    await l.goto(BASE + path, { waitUntil: 'networkidle' }); await shot(l, `lawyer-${name}`)
+  }
+  await l.goto(`${BASE}/lawyer/cases`, { waitUntil: 'networkidle' }); await l.click('.card-link >> nth=0'); await l.waitForURL(/cases\/[0-9a-f-]{36}/); await shot(l, 'lawyer-case')
+  for (const t of ['Hearings', 'Tasks', 'Documents', 'Notes', 'Timeline', 'Search']) { await l.click(`.tabs button:has-text("${t}")`); await shot(l, `lawyer-case-${t.toLowerCase()}`) }
+  await l.goto(`${BASE}/lawyer/clients`, { waitUntil: 'networkidle' }); await l.click('tr.clickable >> nth=0'); await shot(l, 'lawyer-client')
+  await l.goto(`${BASE}/lawyer/calendar`, { waitUntil: 'networkidle' }); await l.click('.segmented button:has-text("Month")'); await shot(l, 'lawyer-calendar-month')
+  // AI bar
+  await l.goto(`${BASE}/lawyer`, { waitUntil: 'networkidle' })
+  await l.click('.ai-fab'); await l.click('.ai-suggest button >> nth=0')
+  await l.waitForSelector('.ai-msg.bot .prose', { timeout: 120000 }); await l.waitForTimeout(4000); await shot(l, 'lawyer-aibar')
+  // dark mode
+  await l.click('button[aria-label="Toggle dark mode"]'); await l.goto(`${BASE}/lawyer`, { waitUntil: 'networkidle' }); await shot(l, 'lawyer-home-dark')
+  await l.click('button[aria-label="Toggle dark mode"]')
+  await lc.close()
+
+  // client
+  const cc = await browser.newContext({ viewport: { width: 1360, height: 860 } })
+  const c = await cc.newPage(); await watch(c, 'client')
+  await signIn(c, 'ravi.kumar@demo.legalai.in')
+  for (const [path, name] of [['/client', 'home'], ['/client/find-lawyer', 'find'], ['/client/lawyers', 'lawyers'], ['/client/cases', 'cases'], ['/client/calendar', 'calendar'], ['/client/messages', 'messages'], ['/client/documents', 'documents'], ['/client/guides', 'guides'], ['/client/settings', 'settings']]) {
+    await c.goto(BASE + path, { waitUntil: 'networkidle' }); await shot(c, `client-${name}`)
+  }
+  await c.goto(`${BASE}/client/cases`, { waitUntil: 'networkidle' }); await c.click('.card-link >> nth=0'); await shot(c, 'client-case')
+  await c.goto(`${BASE}/client/lawyers`, { waitUntil: 'networkidle' }); await c.click('button:has-text("Book a meeting")'); await c.waitForSelector('.slot'); await shot(c, 'client-book')
+  await cc.close()
+
+  // mobile
+  const mc = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+  const m = await mc.newPage(); await watch(m, 'mobile')
+  await m.goto(BASE, { waitUntil: 'networkidle' }); await shot(m, 'mobile-home')
+  await signIn(m, 'ravi.kumar@demo.legalai.in'); await shot(m, 'mobile-client-home')
+  await m.goto(`${BASE}/client/messages`, { waitUntil: 'networkidle' }); await shot(m, 'mobile-messages')
+  await mc.close()
+} catch (e) {
+  problems.push(`FATAL: ${e.message.split('\n')[0]}`)
+} finally {
+  await browser.close()
+}
+console.log(problems.length ? problems.join('\n') : 'NO PROBLEMS')
