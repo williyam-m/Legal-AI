@@ -1,0 +1,22 @@
+# Development overlay: live-reload backend code from the host.
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+services:
+  api:
+    command: ["api-dev"]
+    environment:
+      WATCHFILES_FORCE_POLLING: "true"   # file events don't cross VM-backed bind mounts
+    volumes:
+      - ./backend/app:/app/app
+      - ./backend/alembic:/app/alembic
+      - ./backend/tests:/app/tests
+      - uploads:/data/uploads
+      - models:/models
+
+  worker:
+    command: ["arq", "app.workers.worker.WorkerSettings", "--watch", "app"]
+    environment:
+      WATCHFILES_FORCE_POLLING: "true"
+    volumes:
+      - ./backend/app:/app/app
+      - uploads:/data/uploads
+      - models:/models
