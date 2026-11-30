@@ -1,0 +1,142 @@
+"""The AI chat bar: a streaming helper for lawyers and clients, available across the app.
+
+Answers are grounded on (a) the legal knowledge base, (b) the open case's memory when a case is in
+view (respecting what the viewer may see) and (c) for lawyers, their live agenda and open work.
+"""
+from __future__ import annotations
+
+import uuid
+from collections.abc import AsyncIterator
+from datetime import timedelta
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.ai import llm
+from app.core.text import clip, display_name
+from app.core.timeutil import fmt_datetime, now_ist, now_utc
+from app.modules.cases.models import Case, CaseTask, Hearing
+from app.modules.calendar.models import CalendarEvent
+from app.modules.knowledge import service as knowledge
+from app.modules.india.catalog import LANGUAGES
+from app.modules.memory import service as memory
+
+LAWYER_PROMPT = (
+    "You are the in-app assistant of an Indian advocate using a practice-management app. Today is {today} (India). "
+    "Help with their cases, schedule and Indian law. Use the context below; it is authoritative. For law, rely on the "
+    "reference notes and say when you are unsure. Prefer the new criminal laws (BNS, BNSS, BSA) and mention old "
+    "IPC/CrPC numbers where useful. When asked to draft (a message, notice outline, list of documents), produce a "
+    "clean draft. You are talking to the advocate themself: never suggest they consult a lawyer. Be concise and "
+    "practical. Reply in {language}. Never invent dates, case numbers or facts."
+)
+CLIENT_PROMPT = (
+    "You are a friendly legal help assistant for a person in India using an app to work with their lawyer. "
+    "Today is {today} (India). Explain things simply, without jargon. Use the context below; for their own case use "
+    "only the case notes, and for law use only the reference notes. You give general information, not legal advice: "
+    "for decisions about their case, suggest asking their lawyer. Never invent dates or facts. In an emergency tell "
+    "them to call 112; free legal aid is on 15100. Reply in {language}."
+)
+
+
+async def _agenda(db: AsyncSession, principal: Any) -> str:
+    now = now_utc()
+    end = now + timedelta(days=7)
+    lines: list[str] = []
+    events = (await db.scalars(
+        select(CalendarEvent).where(
+            CalendarEvent.owner_id == principal.id, CalendarEvent.status != "cancelled",
+            CalendarEvent.starts_at >= now - timedelta(hours=1), CalendarEvent.starts_at < end,
+        ).order_by(CalendarEvent.starts_at).limit(15)
+    )).all()
+    for e in events:
+        lines.append(f"- {fmt_datetime(e.starts_at)}: {e.title}" + (f" ({e.location})" if e.location else ""))
+    tasks = (await db.execute(
+        select(CaseTask, Case.title).outerjoin(Case, Case.id == CaseTask.case_id).where(
+            CaseTask.tenant_id == principal.tenant_id, CaseTask.status == "open", CaseTask.assignee == "lawyer",
+        ).order_by(CaseTask.due_at.asc().nulls_last()).limit(12)
+    )).all()
+    task_lines = [
+        f"- {t.title}" + (f" [{title}]" if title else "") + (f", due {fmt_datetime(t.due_at)}" if t.due_at else "")
+        + (" (OVERDUE)" if t.due_at and t.due_at < now else "") + (" (high priority)" if t.priority == "high" else "")
+        for t, title in tasks
+    ]
+    out = "Upcoming 7 days:\n" + ("\n".join(lines) if lines else "- nothing scheduled")
+    out += "\n\nOpen tasks:\n" + ("\n".join(task_lines) if task_lines else "- none")
+    return out
+
+
+async def _case_context(db: AsyncSession, principal: Any, case: Case, question: str) -> str:
+    lawyer_view = principal.is_lawyer
+    parts = [memory.case_overview_text(case)]
+    hearings = (await db.scalars(
+        select(Hearing).where(Hearing.case_id == case.id).order_by(Hearing.starts_at.desc()).limit(5)
+    )).all()
+    if hearings:
+        parts.append("Hearings:\n" + "\n".join(
+            f"- {fmt_datetime(h.starts_at)} · {h.purpose} · {h.status}" + (f" · {clip(h.outcome_notes, 160)}" if h.outcome_notes else "")
+            for h in hearings))
+    items = await memory.search(
+        db, tenant_id=case.tenant_id, query=question, case_id=case.id, client_id=case.client_id,
+        client_visible=not lawyer_view, limit=6,
+    )
+    if items:
+        parts.append("Case notes:\n" + memory.render_snippets(items, 3000))
+    return "\n\n".join(parts)
+
+
+async def resolve_case(db: AsyncSession, principal: Any, case_id: uuid.UUID | None) -> Case | None:
+    if case_id is None:
+        return None
+    case = await db.get(Case, case_id)
+    if case is None:
+        return None
+    if principal.is_lawyer and case.tenant_id == principal.tenant_id:
+        return case
+    if principal.is_client and case.client_id == principal.id:
+        return case
+    return None
+
+
+async def ask(
+    db: AsyncSession,
+    principal: Any,
+    question: str,
+    *,
+    case_id: uuid.UUID | None = None,
+    history: list[tuple[str, str]] | None = None,
+    language: str = "en",
+) -> tuple[list[dict[str, str]], AsyncIterator[str]]:
+    case = await resolve_case(db, principal, case_id)
+    context: list[str] = []
+    if case is not None:
+        context.append(await _case_context(db, principal, case, question))
+    if principal.is_lawyer:
+        context.append(await _agenda(db, principal))
+    name = display_name(principal.user.full_name, principal.role)
+    context.append(f"The user is {name} ({'advocate' if principal.is_lawyer else 'client'}).")
+    today = f"{now_ist():%A, %d %B %Y, %I:%M %p}"
+    lang = LANGUAGES.get(language, "English")
+    system = (LAWYER_PROMPT if principal.is_lawyer else CLIENT_PROMPT).format(today=today, language=lang)
+
+    hits = await knowledge.search(db, question, limit=4)
+    hints = knowledge.law_hints(question)
+    notes = knowledge.render_notes(hits, hints, limit_chars=3500)
+    messages: list[tuple[str, str]] = [("system", system), ("system", "Context:\n" + "\n\n".join(context))]
+    for role, said in (history or [])[-6:]:
+        messages.append(("human" if role == "user" else "ai", clip(said, 1200)))
+    messages.append(("human", f"Reference notes on Indian law:\n{notes or '(none)'}\n\nQuestion: {question}"))
+
+    async def _gen() -> AsyncIterator[str]:
+        produced = False
+        async for piece in llm.stream(messages, temperature=0.3, max_tokens=700):
+            produced = True
+            yield piece
+        if not produced:
+            fallback = knowledge.fallback_answer(hits, hints)
+            if case is not None and principal.is_client:
+                fallback = ("I can't reach the assistant right now. You can see your case status, hearings and "
+                            "documents on this page, or message your lawyer.")
+            yield fallback
+
+    return knowledge.sources_payload(hits), _gen()
