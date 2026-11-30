@@ -125,7 +125,7 @@ frontend/
 
 * Passwords: argon2id; timing-equalised failed logins; per-email failure lock-out (10 / 15 min) and per-IP rate limits.
 * Sessions: 15-minute JWT access token kept in memory only; 30-day refresh token in an `httpOnly`, `SameSite=Lax` cookie scoped to `/api/auth`, rotated on every use with reuse detection (a replayed token revokes the whole family).
-* Cookie-authenticated endpoints check `Origin` against an allow-list (CSRF defence); the WebSocket checks `Origin` and authenticates in the first frame (token never in a URL).
+* Cookie-authenticated endpoints and the WebSocket accept a browser request only if its `Origin` is in `CORS_ORIGINS`/`PUBLIC_BASE_URL` or is the same origin as the `Host` it was sent to (so `localhost`, `127.0.0.1` or a LAN address all work, while other sites are refused). CSRF defence lives in `core/security.origin_allowed`; the WebSocket also authenticates in the first frame (token never in a URL).
 * Files: stored under server-generated paths, reads confined to the upload root, served via short-lived signed URLs with a sandboxing CSP. Aadhaar-like numbers are masked in extracted text.
 * Secrets at rest (Google tokens, feed tokens) are Fernet-encrypted. Production start-up refuses weak `SECRET_KEY`/`ENCRYPTION_KEY` or insecure cookies.
 * Security headers on every response (`nosniff`, `DENY` framing, referrer policy, `no-store` for API). Postgres and Redis listen on 127.0.0.1 only; containers run as a non-root user.

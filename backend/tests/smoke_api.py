@@ -52,6 +52,17 @@ async def main() -> None:
         r = await http.get("/api/reference/states/Tamil Nadu/districts")
         check("Chennai" in r.json()["districts"], "districts")
 
+        # --- sign-in origin guard: same-origin from any host works, foreign sites are blocked
+        creds = {"email": "priya.raman@demo.legalai.in", "password": PASSWORD}
+        r = await http.post("/api/auth/login", json=creds,
+                            headers={"Origin": "http://127.0.0.1:5180", "Host": "127.0.0.1:5180"})
+        check(r.status_code == 200, "demo sign-in from 127.0.0.1 (same origin)", r.text)
+        r = await http.post("/api/auth/login", json=creds,
+                            headers={"Origin": "http://192.168.1.20:5180", "Host": "192.168.1.20:5180"})
+        check(r.status_code == 200, "demo sign-in from a LAN address (same origin)", r.text)
+        r = await http.post("/api/auth/login", json=creds,
+                            headers={"Origin": "https://evil.example", "Host": "localhost:5180"})
+        check(r.status_code == 403, "sign-in from a foreign site is blocked", r.text)
 
         # --- a new client signs up and requests a consultation
         email = f"client-{uuid.uuid4().hex[:8]}@example.com"
