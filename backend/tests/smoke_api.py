@@ -1,0 +1,219 @@
+"""End-to-end smoke test against a running API.   python tests/smoke_api.py [base_url]
+
+Walks the main journeys: directory, sign-up, consultation request, acceptance, chat, assistant
+reply, case + hearing + tasks, calendar booking, documents, legal guides, AI chat bar and calls.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import sys
+import time
+import uuid
+
+import httpx
+
+BASE = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("API", "http://localhost:8000")
+PASSWORD = os.environ.get("DEMO_PASSWORD", "Demo@1234")
+ok_count = 0
+
+
+def check(cond: bool, label: str, extra: object = "") -> None:
+    global ok_count
+    if not cond:
+        print(f"FAIL  {label} {extra}")
+        sys.exit(1)
+    ok_count += 1
+    print(f"ok    {label}")
+
+
+async def login(http: httpx.AsyncClient, email: str) -> dict:
+    r = await http.post("/api/auth/login", json={"email": email, "password": PASSWORD})
+    check(r.status_code == 200, f"login {email}", r.text)
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+async def main() -> None:
+    async with httpx.AsyncClient(base_url=BASE, timeout=180) as http:
+        r = await http.get("/api/health/ready")
+        check(r.status_code == 200, "ready", r.text)
+
+        r = await http.get("/api/lawyers")
+        data = r.json()
+        check(r.status_code == 200 and data["items"], "directory defaults to Chennai", r.text[:300])
+        check(all(i["district"] == "Chennai" for i in data["items"]), "directory items are in Chennai")
+        r = await http.get("/api/lawyers", params={"state": "Tamil Nadu", "district": "Madurai"})
+        check(r.json()["items"][0]["district"] == "Madurai", "directory filter by district")
+        r = await http.get("/api/lawyers", params={"state": "Tamil Nadu", "practice_area": "family"})
+        check(any(i["slug"].startswith("adv-priya") for i in r.json()["items"]), "directory filter by practice area")
+        r = await http.get("/api/reference/catalog")
+        check(r.status_code == 200 and r.json()["case_types"], "catalog")
+        r = await http.get("/api/reference/states/Tamil Nadu/districts")
+        check("Chennai" in r.json()["districts"], "districts")
+
+
+        # --- a new client signs up and requests a consultation
+        email = f"client-{uuid.uuid4().hex[:8]}@example.com"
+        r = await http.post("/api/auth/register", json={
+            "role": "client", "full_name": "Smoke Client", "email": email, "password": "Passw0rd!",
+            "phone": "9876543210", "state": "Tamil Nadu", "district": "Chennai",
+        })
+        check(r.status_code == 201, "register client", r.text)
+        client_h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        client_id = r.json()["user"]["id"]
+
+        lawyer_h = await login(http, "priya.raman@demo.legalai.in")
+        me = (await http.get("/api/auth/me", headers=lawyer_h)).json()
+        r = await http.post("/api/engagements", headers=client_h, json={
+            "lawyer_slug": me["profile"]["slug"], "practice_area": "family", "subject": "Mutual divorce",
+            "description": "We both agree to separate. What is the process?",
+        })
+        check(r.status_code == 201, "consultation request", r.text)
+        engagement_id = r.json()["id"]
+
+        r = await http.get("/api/engagements", headers=lawyer_h, params={"status": "requested"})
+        check(any(e["id"] == engagement_id for e in r.json()), "lawyer sees request")
+        r = await http.post(f"/api/engagements/{engagement_id}/accept", headers=lawyer_h, json={"message": "Happy to help."})
+        check(r.status_code == 200 and r.json()["status"] == "active", "accept request", r.text)
+
+        convs = (await http.get("/api/conversations", headers=client_h)).json()
+        check(len(convs) == 1, "client has a conversation")
+        conv_id = convs[0]["id"]
+
+        # --- assistant answers a client message (lawyer is offline)
+        r = await http.post(f"/api/conversations/{conv_id}/messages", headers=client_h, json={"body": "When is my next hearing?"})
+        check(r.status_code == 201, "client sends message")
+        reply = None
+        for _ in range(60):
+            await asyncio.sleep(2)
+            items = (await http.get(f"/api/conversations/{conv_id}/messages", headers=client_h)).json()["items"]
+            reply = next((m for m in reversed(items) if m["sender_type"] == "assistant"), None)
+            if reply:
+                break
+        check(reply is not None, "assistant replied in chat", reply)
+        print("      assistant:", reply["body"][:200].replace("\n", " "))
+
+        # --- case, hearing, tasks
+        r = await http.post("/api/cases", headers=lawyer_h, json={
+            "client_id": client_id, "title": "Mutual consent divorce", "case_type": "mutual_divorce",
+            "court_name": "Family Court, Chennai",
+        })
+        check(r.status_code == 201, "create case", r.text)
+        case_id = r.json()["id"]
+        starts = time.strftime("%Y-%m-%dT10:30:00", time.localtime(time.time() + 6 * 86400))
+        r = await http.post(f"/api/cases/{case_id}/hearings", headers=lawyer_h, json={"starts_at": starts, "purpose": "First motion"})
+        check(r.status_code == 201, "add hearing", r.text)
+        r = await http.post(f"/api/cases/{case_id}/tasks", headers=lawyer_h, json={
+            "title": "Marriage certificate", "kind": "document", "assignee": "client"})
+        check(r.status_code == 201, "request document", r.text)
+        r = await http.patch(f"/api/cases/{case_id}", headers=lawyer_h, json={"stage": "petition", "stage_note": "Petition drafted."})
+        check(r.status_code == 200 and r.json()["stage"] == "petition", "move stage", r.text[:300])
+        r = await http.get(f"/api/cases/{case_id}", headers=client_h)
+        check(r.status_code == 200 and r.json()["next_hearing"], "client sees case + next hearing")
+        r = await http.get(f"/api/cases/{case_id}/timeline", headers=client_h)
+        check(len(r.json()) >= 3, "timeline")
+
+        r = await http.get("/api/assistant/outreach", headers=lawyer_h)
+        check(r.status_code == 200 and any(o["kind"] == "hearing_reminder" for o in r.json()), "hearing reminders planned")
+
+        # --- calendar booking by client
+        slots = (await http.get("/api/calendar/slots", headers=client_h, params={"lawyer_id": me["id"]})).json()
+        check(slots["slots"], "free slots")
+        r = await http.post("/api/calendar/book", headers=client_h, json={"lawyer_id": me["id"], "starts_at": slots["slots"][0], "mode": "call"})
+        check(r.status_code == 201, "book appointment", r.text)
+        r = await http.get("/api/calendar/events", headers=lawyer_h)
+        check(any(e["kind"] == "appointment" for e in r.json()), "lawyer calendar shows appointment")
+        r = await http.get("/api/calendar/integrations", headers=lawyer_h)
+        feed = r.json()["feed_url"]
+        r = await http.get(feed.replace("http://localhost:5180", ""))
+        check(r.status_code == 200 and "BEGIN:VCALENDAR" in r.text, "calendar feed (.ics)")
+
+        # --- documents
+        doc_text = (b"IN THE COURT OF THE XVII METROPOLITAN MAGISTRATE, SAIDAPET\nC.C. No. 1187 of 2026\n"
+                    b"Next date of hearing: 15.12.2026. Cheque amount Rs. 3,50,000/- under Section 138 of the NI Act.\n")
+        r = await http.post("/api/documents", headers=client_h, data={"case_id": case_id},
+                            files={"file": ("order.txt", doc_text, "text/plain")})
+        if r.status_code == 400:
+            print("      (plain text not accepted, sending PDF)")
+            from io import BytesIO
+            from PIL import Image, ImageDraw
+            img = Image.new("RGB", (1400, 500), "white")
+            d = ImageDraw.Draw(img)
+            for i, line in enumerate(doc_text.decode().splitlines()):
+                d.text((40, 40 + i * 60), line, fill="black")
+            buf = BytesIO()
+            img.save(buf, "PDF")
+            r = await http.post("/api/documents", headers=client_h, data={"case_id": case_id},
+                                files={"file": ("order.pdf", buf.getvalue(), "application/pdf")})
+        check(r.status_code == 201, "upload document", r.text)
+        doc_id = r.json()["id"]
+        status = None
+        for _ in range(60):
+            await asyncio.sleep(2)
+            status = (await http.get(f"/api/documents/{doc_id}", headers=lawyer_h)).json()
+            if status["status"] in ("ready", "failed"):
+                break
+        check(status["status"] in ("ready", "failed"), "document processed", status.get("status"))
+        print("      document:", status["status"], status.get("doc_type"), (status.get("summary") or "")[:120])
+
+        # --- knowledge + AI chat bar
+        r = await http.get("/api/knowledge/articles")
+        check(len(r.json()["items"]) > 10, "legal guides")
+        r = await http.get("/api/knowledge/search", params={"q": "anticipatory bail"})
+        check(r.json(), "guide search")
+        text = ""
+        async with http.stream("POST", "/api/assistant/ask", headers=client_h,
+                               json={"question": "How long does mutual divorce take?", "case_id": case_id}) as resp:
+            check(resp.status_code == 200, "AI chat bar stream")
+            async for line in resp.aiter_lines():
+                if line:
+                    ev = json.loads(line)
+                    if ev["type"] == "delta":
+                        text += ev["text"]
+        check(len(text) > 20, "AI chat bar answered")
+        print("      chat bar:", text[:200].replace("\n", " "))
+
+        # --- calls: ICE + assistant takes the client's call (lawyer offline)
+        r = await http.get("/api/calls/ice", headers=client_h)
+        check(any("turn:" in str(s.get("urls")) for s in r.json()["ice_servers"]), "TURN credentials issued")
+        r = await http.post("/api/calls", headers=client_h, json={"conversation_id": conv_id})
+        check(r.status_code == 201 and r.json()["handled_by"] == "assistant", "call goes to assistant", r.text)
+        call_id = r.json()["id"]
+        r = await http.post(f"/api/calls/{call_id}/assistant/start", headers=client_h)
+        check(r.status_code == 200 and r.json()["reply"], "assistant greets caller", r.text[:200])
+        print("      call greeting:", r.json()["reply"][:160], "| audio:", bool(r.json().get("audio")))
+        r = await http.post(f"/api/calls/{call_id}/assistant/turn", headers=client_h, data={"text": "What documents do you need from me?"})
+        check(r.status_code == 200 and r.json()["reply"], "assistant call turn", r.text[:200])
+        print("      call reply:", r.json()["reply"][:160])
+        r = await http.post(f"/api/calls/{call_id}/end", headers=client_h, json={})
+        check(r.json()["status"] == "ended", "end call")
+
+        # --- dashboards & assistant settings
+        r = await http.get("/api/dashboard", headers=lawyer_h)
+        check(r.status_code == 200 and "stats" in r.json(), "lawyer dashboard", r.text[:300])
+        r = await http.get("/api/dashboard", headers=client_h)
+        check(r.status_code == 200, "client dashboard", r.text[:300])
+        s = (await http.get("/api/assistant/settings", headers=lawyer_h)).json()
+        cfg = s["config"]
+        cfg["persona"]["tone"] = "formal"
+        cfg["outbound"]["hearing_reminders"]["channel"] = "message"
+        r = await http.put("/api/assistant/settings", headers=lawyer_h, json=cfg)
+        check(r.status_code == 200 and r.json()["config"]["persona"]["tone"] == "formal", "update assistant settings", r.text[:300])
+        r = await http.post("/api/assistant/preview", headers=lawyer_h, json={"message": "Can I book an appointment tomorrow evening?"})
+        check(r.status_code == 200 and r.json()["reply"], "assistant preview", r.text[:300])
+        print("      preview:", r.json()["reply"][:160].replace("\n", " "))
+        r = await http.get("/api/assistant/activity", headers=lawyer_h)
+        check(len(r.json()) >= 1, "assistant activity log")
+        r = await http.get("/api/notifications", headers=client_h)
+        check(r.json()["items"], "client notifications")
+        r = await http.post("/api/voice/speak", headers=client_h, json={"text": "Your hearing is on Monday."})
+        check(r.status_code == 200 and r.headers["content-type"] == "audio/wav", "text to speech", r.status_code)
+        r = await http.post("/api/voice/transcribe", headers=client_h, files={"file": ("a.wav", r.content, "audio/wav")})
+        check(r.status_code == 200, "speech to text", r.text[:200])
+        print("      heard:", r.json()["text"])
+    print(f"\nALL {ok_count} CHECKS PASSED")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
