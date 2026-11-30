@@ -9,6 +9,7 @@ import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from urllib.parse import urlsplit
 
 import jwt
 from argon2 import PasswordHasher
@@ -20,6 +21,47 @@ from app.core.config import settings
 _hasher = PasswordHasher()  # argon2id with library defaults
 _ALGO = "HS256"
 _PASSWORD_RE = re.compile(r"^(?=.*[A-Za-z])(?=.*\d).{8,128}$")
+
+
+# ---------------------------------------------------------------- browser origin
+_DEFAULT_PORTS = {"http": 80, "https": 443, "ws": 80, "wss": 443}
+
+
+def _netloc(scheme: str, host: str) -> str | None:
+    """Normalise ``host[:port]`` (lower-case, default port dropped)."""
+    try:
+        parts = urlsplit(f"{scheme}://{host}")
+        hostname, port = parts.hostname, parts.port
+    except ValueError:
+        return None
+    if not hostname:
+        return None
+    if port is None or port == _DEFAULT_PORTS.get(scheme):
+        return hostname
+    return f"{hostname}:{port}"
+
+
+def origin_allowed(origin: str | None, host: str | None) -> bool:
+    """CSRF guard for cookie / WebSocket endpoints.
+
+    Allowed: no ``Origin`` (non-browser clients), a configured origin, or a same-origin
+    request (``Origin`` matches the ``Host`` the request was sent to). Browsers always send
+    the true ``Origin``, so a foreign site can never pass the same-origin test.
+    """
+    if not origin:
+        return True
+    origin = origin.strip().rstrip("/")
+    allowed = {o.rstrip("/") for o in settings.cors_origin_list} | {settings.public_base_url.rstrip("/")}
+    if origin in allowed:
+        return True
+    try:
+        parts = urlsplit(origin)
+    except ValueError:
+        return False
+    if parts.scheme not in ("http", "https") or not host:
+        return False
+    origin_loc = _netloc(parts.scheme, parts.netloc)
+    return origin_loc is not None and origin_loc == _netloc(parts.scheme, host.strip())
 
 
 # ---------------------------------------------------------------- passwords

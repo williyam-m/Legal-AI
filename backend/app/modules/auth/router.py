@@ -7,6 +7,7 @@ from app.core.config import settings
 from app.core.database import commit
 from app.core.deps import DB, CurrentUser
 from app.core.errors import AppError, forbidden
+from app.core.security import origin_allowed
 from app.core.ratelimit import (
     clear_failures,
     client_ip,
@@ -29,11 +30,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 def _check_origin(request: Request) -> None:
     """Cookie-authenticated endpoints only accept same-site browser requests."""
-    origin = request.headers.get("origin")
-    if not origin:
-        return
-    allowed = {o.rstrip("/") for o in settings.cors_origin_list} | {settings.public_base_url.rstrip("/")}
-    if origin.rstrip("/") not in allowed:
+    if not origin_allowed(request.headers.get("origin"), request.headers.get("host")):
         raise forbidden("This request was blocked.")
 
 

@@ -12,11 +12,11 @@ import uuid
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from sqlalchemy import or_, select, update
 
-from app.core.config import settings
 from app.core.database import SessionLocal
 from app.core.deps import principal_from_token
 from app.core.errors import AppError
 from app.core.realtime import dumps, hub, presence_connect, presence_disconnect, presence_heartbeat, publish
+from app.core.security import origin_allowed
 from app.core.timeutil import now_utc
 from app.modules.auth.models import User
 from app.modules.chat.models import Conversation
@@ -27,11 +27,8 @@ router = APIRouter()
 MAX_FRAME = 64 * 1024
 
 
-def _origin_allowed(origin: str | None) -> bool:
-    if not origin:
-        return True
-    allowed = {o.rstrip("/") for o in settings.cors_origin_list} | {settings.public_base_url.rstrip("/")}
-    return origin.rstrip("/") in allowed
+def _origin_allowed(ws: WebSocket) -> bool:
+    return origin_allowed(ws.headers.get("origin"), ws.headers.get("host"))
 
 
 async def _counterparts(user_id: uuid.UUID) -> list[uuid.UUID]:
@@ -60,7 +57,7 @@ async def _broadcast_presence(user_id: uuid.UUID, online: bool) -> None:
 
 @router.websocket("/ws")
 async def websocket(ws: WebSocket) -> None:
-    if not _origin_allowed(ws.headers.get("origin")):
+    if not _origin_allowed(ws):
         await ws.close(code=4403)
         return
     await ws.accept()
