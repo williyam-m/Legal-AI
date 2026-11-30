@@ -1,0 +1,238 @@
+# Legal AI
+
+**Legal help, simplified. Built for India.**
+
+Legal AI connects people with the right advocate in their district and keeps both sides in step from the first consultation to the final order. Clients always know where their case stands. Lawyers run their whole practice from one workspace, with a personal AI assistant that answers clients, books meetings and sends reminders while they are in court.
+
+---
+
+## Contents
+
+- [Why Legal AI](#why-legal-ai)
+- [Features](#features)
+  - [For clients](#for-clients)
+  - [For lawyers](#for-lawyers)
+  - [The AI assistant](#the-ai-assistant)
+  - [Across the platform](#across-the-platform)
+- [How to use Legal AI](#how-to-use-legal-ai)
+  - [As a client](#as-a-client)
+  - [As a lawyer](#as-a-lawyer)
+  - [Ask Legal AI (chat bar)](#ask-legal-ai-chat-bar)
+- [Privacy and safety](#privacy-and-safety)
+- [Documentation](#documentation)
+- [Quick start (run it locally)](#quick-start-run-it-locally)
+- [Tech stack](#tech-stack)
+
+---
+
+## Why Legal AI
+
+Most people meet the legal system at the hardest moment of their lives. They don't know which lawyer to call, what an FIR or a court order means, or when they next have to be in court. Lawyers, meanwhile, spend their evenings returning calls, chasing documents and reminding clients about hearings.
+
+Legal AI fixes both sides:
+
+| Clients get | Lawyers get |
+|---|---|
+| Verified advocates in their own district, for their exact problem | A steady stream of relevant consultation requests |
+| A clear view of every case stage, hearing and to-do | Clients, cases, hearings, documents and calendar in one place |
+| Reminders before every date, by message or a short call | An assistant that answers chats and calls when they're unavailable |
+| Answers in their own language, day or night | Automatic hearing, appointment and document reminders |
+| Plain-language guides to Indian law | Case memory that never forgets a detail |
+
+---
+
+## Features
+
+### For clients
+
+- **Find a lawyer near you**: browse advocates in any Indian state, union territory and district. Filter by area of law, language, experience and fee, and sort by best match, rating, experience or lowest fee. If your district has no match, the search widens to your state and then to all of India.
+- **Trustworthy profiles**: Bar Council enrolment, courts of practice, languages, fees, reviews and live availability on every profile.
+- **Consultation requests**: describe your problem in your own words. The lawyer accepts (or declines) and you're connected instantly.
+- **Chat, voice notes and calls**: message your lawyer, send voice notes in Tamil, Hindi or English (written out automatically), share documents and make voice calls in the app.
+- **Book meetings**: pick a free slot for a phone call, video call or office visit; it lands in both calendars.
+- **Track your case**: see the current stage of your matter on the real Indian court process (for example FIR → bail → chargesheet → trial, or a Section 138 cheque-bounce complaint), what it means, and what comes next.
+- **Hearings and to-dos**: upcoming hearings with court and hall number, and the documents or payments your lawyer needs from you.
+- **Reminders that reach you**: a message or a short automated call before each hearing and appointment, with what to carry.
+- **Documents that read themselves**: upload an FIR, notice or court order (PDF, photo or scan) and key dates, case numbers, sections and amounts are picked out for you.
+- **Know your rights**: practical guides on bail, arrest rights, divorce, tenancy, consumer complaints, cyber fraud and more, updated for the new BNS, BNSS and BSA, with old-to-new section mapping.
+
+### For lawyers
+
+- **Practice dashboard**: today's agenda, the next seven days, open tasks, active cases and one-tap availability (Available / In court / Away).
+- **Consultation inbox**: new enquiries from the directory in one place. Accept with a welcome message, decline with a reason, or add clients yourself with a secure invitation link.
+- **Clients and cases**: open a case from a catalogue of Indian case types (bail, criminal trial, Section 138, mutual-consent divorce, MACT claim, consumer complaint, writ, partition suit, and more). Each type comes with its court type and step-by-step process track.
+- **Hearings**: record hearings and outcomes; an adjournment with a next date creates the next hearing automatically and re-plans reminders.
+- **Tasks and notes**: your own to-dos, requests to clients (documents, payments), and private or shared notes, which you can dictate.
+- **Case timeline and memory**: every message, note, hearing, document and call is kept with the case, searchable, with an always up-to-date case brief.
+- **Smart documents**: OCR for scans in English, Tamil and Hindi; document type, case and CNR numbers, sections, amounts, courts, police stations and next hearing dates extracted; Aadhaar numbers masked. A next date found on a court order is suggested as a hearing.
+- **Calendar**: agenda and month views of hearings, appointments, meetings, deadlines and busy blocks. Two-way Google Calendar sync, plus a private subscription link for Google, Apple or Outlook calendars.
+- **Calls log**: every call with clients, including calls your assistant handled, with summaries.
+- **Client portal included**: clients see their stages, hearings and to-dos, so they call you less and trust you more.
+
+### The AI assistant
+
+Every lawyer gets a personal assistant that works exactly the way they configure it.
+
+**Inbound: when you're busy, in court or offline**
+- Answers client **chats** and **voice calls** in the client's language (English, Tamil, Hindi and more).
+- Shares the next hearing, case stage and pending documents, straight from your records, never guessed.
+- **Books appointments** into your free slots, respecting office hours, buffers and notice periods.
+- Answers general questions about Indian law, grounded on the legal guides.
+- Takes messages and call-back requests.
+- **Escalates emergencies**: arrest, custody, police visits or same-day deadlines create an urgent alert and a task for you, and the client gets basic rights information and the 112 helpline.
+
+**Outbound: keeping clients prepared**
+- **Hearing reminders** (for example 48 hours and 3 hours before), **appointment reminders**, **deadline reminders** and **document requests**, by in-app message or an automated call.
+- On reminder calls the assistant reads out the details and asks the client to confirm; a "no" alerts you.
+- Unanswered calls are retried and then sent as a message. Quiet hours are respected, and reminders are re-planned whenever a date moves.
+
+**Configurable per lawyer**
+- Name, tone, languages, greeting and extra instructions.
+- When it answers chats and calls (always, never, or only when you're away), and how long a call rings first.
+- Exactly what it may do: share updates, share hearing dates, book appointments, answer legal questions, take messages, remind about documents.
+- Office hours, appointment length, buffers, booking horizon, meeting types and auto-confirmation.
+- Reminder channels, timings, quiet hours and retries; custom escalation keywords.
+- A **Try it out** panel to test replies as any client, without sending anything.
+- An **Activity** log of every action it took on your behalf.
+
+### Across the platform
+
+- **Ask Legal AI**: an AI chat bar on every signed-in page, aware of the open case, your schedule and Indian law.
+- **Voice everywhere**: speak instead of typing (voice notes, dictated notes and hearing outcomes, voice questions) and listen to any answer, brief or guide read aloud in Indian languages.
+- **Real-time**: live messages, typing indicators, read receipts, presence and notifications.
+- **India-first**: every state, union territory and district; Indian courts, case types and procedures; BNS/BNSS/BSA alongside IPC/CrPC references; IST dates; 13 Indian languages; emergency and legal-aid helplines.
+- **Two separate workspaces**: a client app and a lawyer app, each designed for its own workflow; every practice's data is fully isolated.
+- **Polished experience**: clean black-and-white design, light mode by default with a dark mode toggle, responsive on phones, and scroll-linked 3D landing pages.
+
+---
+
+## How to use Legal AI
+
+### As a client
+
+1. **Find a lawyer**: open **Find a lawyer**, choose your state and district from the location picker, pick an area of law (and optionally a language), and browse the results.
+2. **Check the profile**: experience, courts, languages, fees and reviews. Use **Request a consultation** and describe your problem.
+3. **Create your account**: sign up as a client (you can also do this first from **Get started**).
+4. **Talk to your lawyer**: once they accept, open **Messages** to chat, send voice notes or documents, or tap the phone icon to call. If they're busy, their assistant replies and can book a time for you.
+5. **Book a meeting**: from **My lawyers**, choose **Book a meeting**, pick a slot and the meeting type.
+6. **Follow your case**: **Cases** shows the stage, what happens next, upcoming hearings and anything your lawyer needs from you. Upload requested documents right there.
+7. **Stay on schedule**: **Appointments** lists hearings and meetings; you'll get reminders before each one.
+8. **Learn your rights**: **Know your rights** has plain-language guides, and **Ask Legal AI** answers questions any time.
+
+### As a lawyer
+
+1. **Join as a lawyer**: sign up, then complete **Profile**: practice areas, courts, languages, fees, enrolment details and your district so clients can find you.
+2. **Set up your assistant**: in **My assistant**, give it a name and tone, set office hours, choose what it may do, and set your reminder rules. Use **Try it out** to see how it will reply.
+3. **Handle requests**: new enquiries appear in **Requests**. Accept or decline; accepted clients appear in **Clients**. You can also **add a client** yourself and they'll receive an invitation.
+4. **Open cases**: from a client, choose **New case**, pick the case type and court. Move the case through its stages as it progresses; the client is kept informed.
+5. **Add hearings and tasks**: reminders for the client are planned automatically. Record outcomes after each hearing; adjournments create the next hearing.
+6. **Work with documents**: upload or receive documents; extracted details and summaries appear within moments.
+7. **Connect your calendar**: in **Calendar**, connect Google Calendar or copy your subscription link into any calendar app.
+8. **Go to court**: set your status to **In court**. Your assistant answers chats and calls, and everything it did is waiting in **My assistant → Activity** and **Calls** when you're back.
+
+### Ask Legal AI (chat bar)
+
+Press **⌘ J** (Mac) or **Ctrl J** (Windows/Linux), or click **Ask Legal AI** in the corner of any signed-in page.
+
+- On a case page it answers about that case ("What happened at the last hearing?", "Which documents are still pending?").
+- Lawyers can ask about their schedule ("What do I have this week?").
+- Anyone can ask about Indian law ("What are my rights if arrested?", "How does a cheque bounce case work?").
+- Use the microphone to ask by voice and the speaker icon to hear the answer.
+
+---
+
+## Privacy and safety
+
+- Clients see only their own matters; each practice's data is fully separated.
+- Documents are private by default and served through short-lived links; Aadhaar numbers in uploads are masked.
+- The assistant shares facts from the lawyer's records and general legal information only. Anything needing legal judgement goes to the lawyer.
+- Every assistant action is logged for the lawyer.
+- AI models run locally by default, so case data does not leave your infrastructure.
+- Legal AI provides general legal information and connects people with independent advocates; it is not a law firm and does not give legal advice.
+
+---
+
+## Documentation
+
+Full technical documentation is in [`docs/`](docs/README.md):
+
+| Document | Contents |
+|---|---|
+| [Architecture](docs/architecture.md) | System design, tech stack, runtime components, folder structure, security model |
+| [API](docs/api.md) | REST and WebSocket reference |
+| [Database](docs/database.md) | Schema, relationships and indexes |
+| [Features](docs/features.md) | End-to-end workflows for every feature |
+| [Operations](docs/operations.md) | Configuration, running, seeding, testing, troubleshooting, production checklist |
+
+---
+
+## Quick start (run it locally)
+
+**Prerequisites:** Docker with Compose, and [Ollama](https://ollama.com) running on the host.
+
+```bash
+# 1. Local AI models (chat + embeddings)
+ollama pull qwen2.5:3b
+ollama pull bge-m3
+
+# 2. Create .env with strong random secrets (never overwrites an existing file)
+./scripts/bootstrap.sh
+
+# 3. Start everything: postgres, redis, speech models, api, worker, web
+docker compose up -d --build
+```
+
+Open **http://localhost:5180**.
+
+With `DEMO_MODE=true` (the default in `.env.example`) the database is seeded with sample lawyers, clients and a case so you can explore straight away; the sample accounts are listed on the sign-in page (password from `DEMO_PASSWORD`). Set `DEMO_MODE=false` for a clean install.
+
+| Service | URL |
+|---|---|
+| Web app | http://localhost:5180 |
+| API | http://localhost:8100/api (interactive docs at `/api/docs` outside production) |
+
+**Development with live reload**
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d   # backend with auto-reload
+cd frontend && npm install && npm run dev                               # http://localhost:5181
+```
+
+**Tests**
+
+```bash
+docker compose exec api python tests/smoke_api.py      # API checks across every feature
+cd e2e && npm install && npx playwright install chromium
+BASE=http://localhost:5180 npm run pages                # every page as guest, lawyer and client (desktop + mobile)
+BASE=http://localhost:5180 npm run live                 # two browsers: live chat, peer-to-peer call, assistant call
+BASE=http://localhost:5180 npm run motion               # scroll-linked 3D landing pages (desktop, mobile, dark, reduced motion)
+```
+
+**Key configuration** (`.env`, see [operations](docs/operations.md) for the full list)
+
+| Variable | Purpose |
+|---|---|
+| `LLM_BASE_URL`, `LLM_MODEL`, `EMBED_MODEL` | Any OpenAI-compatible endpoint (local Ollama by default) |
+| `DEFAULT_STATE`, `DEFAULT_DISTRICT` | Location the lawyer directory opens on for visitors |
+| `TURN_*`, `METERED_*` | Call relay servers for calls across restrictive networks |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional Google Calendar sync |
+| `APP_ENV`, `COOKIE_SECURE`, `PUBLIC_BASE_URL` | Production hardening |
+
+---
+
+## Tech stack
+
+| Layer | Technology |
+|---|---|
+| Backend | Python 3.11, FastAPI, SQLAlchemy 2 (async), Alembic, Pydantic |
+| Database | PostgreSQL 16 with pgvector (hybrid vector + full-text search) |
+| Cache, queue, realtime | Redis 7, arq background workers, WebSockets with Redis pub/sub fan-out |
+| AI and agents | LangChain, LangGraph (inbound assistant state machine), RAG over case memory and legal guides, prompt pipelines |
+| Models | Ollama (local): `qwen2.5:3b` for chat, `bge-m3` for embeddings (any OpenAI-compatible endpoint works) |
+| Documents | pypdf, pypdfium2, Tesseract OCR (English, Tamil, Hindi), python-docx, rule-based + model extraction |
+| Speech | faster-whisper (speech-to-text), Piper (text-to-speech in Indian languages) |
+| Calls | WebRTC with app-WebSocket signalling, STUN, and Metered Open Relay TURN fallback |
+| Calendar | Google Calendar API (OAuth), ICS subscription feed |
+| Frontend | JavaScript, React 19, React Router 7, Vite, lucide icons, custom CSS design system |
+| Landing motion | three.js (lazy-loaded) and a lightweight scroll-scrubbing engine |
+| Infrastructure | Docker Compose (postgres, redis, models, api, worker, nginx web), asynchronous processing throughout |

@@ -1,0 +1,132 @@
+# API reference
+
+Base path: `/api`. Interactive schema at `/api/docs` (disabled when `APP_ENV=production`).
+
+**Authentication.** `Authorization: Bearer <access token>` (15 min). Obtain one from `/auth/login`, `/auth/register`, `/auth/accept-invite` or `/auth/refresh` (uses the `httpOnly` refresh cookie). Roles: `client`, `lawyer`. "Lawyer" endpoints are scoped to the caller's practice.
+
+**Errors.** Always `{"error": {"code": "...", "message": "user-friendly text", "details"?: ...}}`. Common codes: `unauthorized` 401, `forbidden` 403, `not_found` 404, `invalid_input` 422, `rate_limited` 429, `slot_unavailable` 409, `busy`/`offline`/`unavailable` 409 (calls), `server_error` 500.
+
+**Times.** ISO-8601. Inputs without an offset are read as Indian Standard Time; outputs are UTC.
+
+## Auth (`/auth`)
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| POST | `/auth/register` | public | `{role, full_name, email, password, phone?, state, district, preferred_language, …lawyer fields}`. Lawyers also get a practice, public profile and default assistant. |
+| POST | `/auth/login` | public | `{email, password}` → `{access_token, user}` + refresh cookie |
+| POST | `/auth/refresh` | cookie | Rotates the refresh token |
+| POST | `/auth/logout` | cookie | Revokes the refresh token |
+| GET/PATCH | `/auth/me` | any | Profile; PATCH name, phone, language, state/district |
+| POST | `/auth/change-password` | any | Revokes other sessions |
+| GET | `/auth/invite/{token}` | public | Invitation details |
+| POST | `/auth/accept-invite` | public | `{token, password}` |
+
+## Reference (`/reference`)
+`GET /reference/catalog` (languages, practice areas, court types, case types, process tracks with stages, client roles, IPC/CrPC→BNS/BNSS map, helplines) · `GET /reference/states` · `GET /reference/states/{state}/districts`.
+
+## Lawyers & practice
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET | `/lawyers` | public | Directory. Query: `state, district, practice_area, language, q, sort (relevance\|rating\|experience\|fee_low), page, page_size`. Without a location it uses the configured home location (`DEFAULT_STATE`/`DEFAULT_DISTRICT`); widens to state, then India, reporting `scope`. |
+| GET | `/lawyers/{slug}` | public | Public profile + reviews; for signed-in clients, their engagement status |
+| POST | `/lawyers/{slug}/reviews` | client | Only after an engagement |
+| GET/PATCH | `/lawyers/me/profile` | lawyer | Headline, bio, areas, courts, languages, fee, location, availability (`available\|busy\|away`) |
+| GET/PATCH | `/practice` | lawyer | Practice details & members (owner edits) |
+
+## Engagements & clients
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET | `/engagements?status=` | any | Lawyer: requests to the practice. Client: own requests |
+| POST | `/engagements` | client | Consultation request `{lawyer_id\|lawyer_slug, subject, description, practice_area?, preferred_contact}`; opens the conversation |
+| POST | `/engagements/{id}/accept\|decline\|close` | lawyer | |
+| POST | `/engagements/{id}/withdraw` | client | |
+| GET | `/clients?q=` | lawyer | Clients overview (open cases, next hearing, pending items, presence) |
+| POST | `/clients` | lawyer | Add a client directly; returns an invitation link for new users |
+| GET | `/clients/{id}` | lawyer | Client detail with cases and engagements |
+
+## Cases
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET | `/cases?status=active\|open\|on_hold\|closed&q=&client_id=&practice_area=` | any | |
+| POST | `/cases` | lawyer | `{client_id, title, case_type, stage?, case_number?, cnr_number?, court_*, …}` |
+| GET / PATCH | `/cases/{id}` | any / lawyer | Detail (stages, hearings, tasks, notes, documents, brief). PATCH stage → timeline, notification, optional client update |
+| GET | `/cases/{id}/timeline` | any | Clients see client-visible events only |
+| GET | `/cases/{id}/brief` · POST `/cases/{id}/brief/refresh` | any · lawyer | Rolling AI brief |
+| GET | `/cases/{id}/memory?q=` | any | Hybrid search of the case memory |
+| GET | `/hearings?start=&end=` | any | |
+| POST | `/cases/{id}/hearings` | lawyer | Plans reminders and a calendar event |
+| PATCH / DELETE | `/hearings/{id}` | lawyer | `status, outcome_notes, next_date, next_purpose` (adjournment creates the next hearing) |
+| GET | `/tasks?status=&assignee=` | any | |
+| POST | `/cases/{id}/tasks`, `/tasks` | lawyer | Client tasks plan document/deadline reminders |
+| PATCH / DELETE | `/tasks/{id}` | any / lawyer | Clients can mark their own tasks done |
+| POST | `/cases/{id}/notes` · DELETE `/notes/{id}` | lawyer | `visibility: internal\|client`, `source: typed\|voice` |
+
+## Calendar (`/calendar`)
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/calendar/events?start=&end=` | Lawyer: own calendar. Client: shared hearings & appointments |
+| POST / PATCH / DELETE | `/calendar/events[/{id}]` | Lawyer events (meeting, appointment, deadline, reminder, personal, busy) |
+| POST | `/calendar/events/{id}/cancel` | Lawyer or the client of an appointment |
+| GET | `/calendar/slots?lawyer_id=&day=` | Free slots (office hours, buffers, notice, horizon, busy times) |
+| POST | `/calendar/book` | Client books `{lawyer_id, starts_at, mode, note}` |
+| GET | `/calendar/integrations` | Private ICS feed URL + Google status |
+| POST | `/calendar/feed/rotate` | New feed link |
+| GET | `/calendar/feed/{token}.ics` | Subscription feed (public, secret URL) |
+| POST | `/calendar/google/connect` → GET `/calendar/google/callback` | OAuth (when configured) |
+| POST | `/calendar/google/sync` · DELETE `/calendar/google` | |
+
+## Messaging
+| Method | Path | Notes |
+|---|---|---|
+| GET / POST | `/conversations` | List (unread counts, presence) / start with an engaged party |
+| GET | `/conversations/unread` | Total unread |
+| GET / PATCH | `/conversations/{id}` | PATCH `assistant_mode: auto\|on\|off` (lawyer) |
+| GET | `/conversations/{id}/messages?before=&limit=` | Paginated, oldest first |
+| POST | `/conversations/{id}/messages` | `{body}`; client messages may trigger the assistant |
+| POST | `/conversations/{id}/voice` | multipart `file`, `seconds`; transcribed in the background |
+| POST | `/conversations/{id}/read` | Read receipt |
+| GET | `/media/voice/{message_id}?t=` | Signed audio URL |
+
+## Calls (`/calls`)
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/calls/ice` | STUN/TURN servers with short-lived TURN credentials |
+| GET / POST | `/calls` | Call log / start a call `{conversation_id}`. Client→lawyer goes straight to the assistant if the lawyer is away or busy |
+| GET | `/calls/{id}` | |
+| POST | `/calls/{id}/accept\|decline\|end` | |
+| POST | `/calls/{id}/assistant` | Caller hands over to the assistant while ringing |
+| POST | `/calls/{id}/assistant/start` | Opening line `{reply, language, audio (base64 WAV)}` |
+| POST | `/calls/{id}/assistant/turn` | multipart `file` (speech) or `text` → `{heard, reply, language, end_call, audio}` |
+
+## Documents
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/documents?case_id=&client_id=` | |
+| POST | `/documents` | multipart: `file` + one of `case_id, client_id, conversation_id, lawyer_id`; `task_id?` (completes a document request), `visibility`, `title` |
+| GET / PATCH / DELETE | `/documents/{id}` | Detail includes extracted fields; lawyers also get a text preview |
+| POST | `/documents/{id}/reprocess` | Lawyer |
+| GET | `/media/documents/{id}?t=&download=` | Signed file URL |
+
+## Knowledge (`/knowledge`)
+`GET /knowledge/articles?category=&practice_area=&q=` · `GET /knowledge/articles/{slug}` · `GET /knowledge/search?q=`.
+
+## Assistant (`/assistant`)
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET / PUT | `/assistant/settings` | lawyer | Full configuration (see features.md); saving re-plans reminders |
+| GET | `/assistant/status` | lawyer | Whether it is covering chats/calls right now |
+| POST | `/assistant/preview` | lawyer | Dry-run a client message (nothing is booked or sent) |
+| GET | `/assistant/activity` | lawyer | Audit log |
+| GET / POST | `/assistant/outreach?scope=upcoming\|past` | lawyer | Planned/sent reminders; create a custom message or call |
+| POST | `/assistant/outreach/{id}/cancel\|send-now` | lawyer | |
+| POST | `/assistant/ask` | any | AI chat bar. `{question, case_id?, history?, language?}` → NDJSON stream: `{"type":"sources"}`, `{"type":"delta","text"}`…, `{"type":"done"}` |
+
+## Other
+`GET /notifications` · `POST /notifications/read {ids?}` · `POST /voice/transcribe` (multipart `file`, `language?`) · `POST /voice/speak {text, language?}` → `audio/wav` · `GET /dashboard` · `GET /health/live|ready|meta`.
+
+## WebSocket (`/api/ws`)
+1. Connect, then send `{"type":"auth","token":"<access token>"}` within 10 s (close code 4401 on failure, 4403 for a disallowed origin).
+2. Server sends `{"type":"ready"}`. Send `{"type":"ping"}` every ~25 s (presence heartbeat).
+
+Client → server: `ping`, `typing {conversation_id}`, `call.signal {call_id, data: {type: offer|answer|ice|ready, …}}`.
+
+Server → client events (`{"type", "data"}`): `message.new`, `message.updated`, `conversation.read`, `typing`, `presence.updated`, `notification.new`, `engagement.updated`, `case.updated`, `task.updated`, `document.updated`, `calendar.updated`, `assistant.action`, `outreach.updated`, `call.incoming`, `call.accepted`, `call.assistant`, `call.ended`, `call.signal`.
