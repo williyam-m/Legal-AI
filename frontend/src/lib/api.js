@@ -1,0 +1,114 @@
+// API client: short-lived access token in memory, refresh token in an httpOnly cookie.
+let accessToken = null
+let refreshing = null
+let expiredHandler = null
+
+export class ApiError extends Error {
+  constructor(status, code, message, details) {
+    super(message)
+    this.status = status
+    this.code = code
+    this.details = details
+  }
+}
+
+export const getToken = () => accessToken
+export const setToken = (token) => { accessToken = token }
+export const onSessionExpired = (fn) => { expiredHandler = fn }
+
+/** Exchange the refresh cookie for a new access token. Resolves to the session or null. */
+// Non-sensitive hint that a refresh cookie probably exists (the cookie itself is httpOnly).
+const HINT = 'legalai.session'
+export const markSession = (on) => { try { if (on) localStorage.setItem(HINT, '1'); else localStorage.removeItem(HINT) } catch { /* private mode */ } }
+const hasSessionHint = () => { try { return localStorage.getItem(HINT) === '1' } catch { return true } }
+
+export function refreshSession({ initial = false } = {}) {
+  if (initial && !hasSessionHint()) return Promise.resolve(null)
+  if (!refreshing) {
+    refreshing = fetch('/api/auth/refresh', { method: 'POST', credentials: 'include' })
+      .then(async (res) => {
+        if (!res.ok) { await res.text().catch(() => {}); accessToken = null; markSession(false); return null }
+        const data = await res.json()
+        accessToken = data.access_token
+        markSession(true)
+        return data
+      })
+      .catch(() => null)
+      .finally(() => { setTimeout(() => { refreshing = null }, 0) })
+  }
+  return refreshing
+}
+
+function buildUrl(path, query) {
+  const url = new URL(`/api${path}`, window.location.origin)
+  if (query) {
+    for (const [k, v] of Object.entries(query)) {
+      if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, v)
+    }
+  }
+  return url.pathname + url.search
+}
+
+async function toError(res) {
+  const data = await res.json().catch(() => null)
+  const err = data?.error
+  return new ApiError(res.status, err?.code, err?.message || 'Something went wrong. Please try again.', err?.details)
+}
+
+/**
+ * api('/cases', { method, body, form, query, raw })
+ * - body: JSON payload; form: FormData; raw: return the Response (for streams / files)
+ */
+export async function api(path, { method = 'GET', body, form, query, signal, raw = false } = {}) {
+  const url = buildUrl(path, query)
+  const send = () => {
+    const headers = {}
+    if (accessToken) headers.Authorization = `Bearer ${accessToken}`
+    let payload
+    if (form) payload = form
+    else if (body !== undefined) {
+      headers['Content-Type'] = 'application/json'
+      payload = JSON.stringify(body)
+    }
+    return fetch(url, { method, headers, body: payload, credentials: 'include', signal })
+  }
+  let res
+  try {
+    res = await send()
+  } catch (e) {
+    if (e.name === 'AbortError') throw e
+    throw new ApiError(0, 'network', "Can't reach the server. Check your connection and try again.")
+  }
+  if (res.status === 401 && !path.startsWith('/auth/login') && !path.startsWith('/auth/register')) {
+    await res.text().catch(() => {}) // release the first response before retrying
+    const session = await refreshSession()
+    if (session) res = await send()
+    else if (accessToken === null && expiredHandler) expiredHandler()
+  }
+  if (raw) {
+    if (!res.ok) throw await toError(res)
+    return res
+  }
+  if (res.status === 204) { await res.text().catch(() => {}); return null }
+  if (!res.ok) throw await toError(res)
+  return res.json()
+}
+
+/** Read an NDJSON stream, calling onEvent for each JSON line. */
+export async function readNdjson(res, onEvent) {
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    let idx
+    while ((idx = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, idx).trim()
+      buffer = buffer.slice(idx + 1)
+      if (line) onEvent(JSON.parse(line))
+    }
+  }
+  if (buffer.trim()) onEvent(JSON.parse(buffer))
+}

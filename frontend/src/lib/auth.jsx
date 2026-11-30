@@ -1,0 +1,48 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { api, markSession, onSessionExpired, refreshSession, setToken } from './api'
+import { rt } from './realtime'
+
+const AuthContext = createContext(null)
+
+export function AuthProvider({ children }) {
+  const [user, setUser] = useState(null)
+  const [ready, setReady] = useState(false)
+
+  useEffect(() => {
+    onSessionExpired(() => { setToken(null); setUser(null); markSession(false) })
+    refreshSession({ initial: true }).then((s) => { if (s) setUser(s.user) }).finally(() => setReady(true))
+  }, [])
+
+  // Live connection + proactive token refresh while signed in.
+  useEffect(() => {
+    if (!user) return undefined
+    rt.start()
+    const timer = setInterval(() => { refreshSession() }, 12 * 60 * 1000)
+    return () => { clearInterval(timer); rt.stop() }
+  }, [user?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const start = useCallback((data) => { setToken(data.access_token); markSession(true); setUser(data.user); return data.user }, [])
+
+  const value = useMemo(() => ({
+    user,
+    ready,
+    isLawyer: user?.role === 'lawyer',
+    isClient: user?.role === 'client',
+    login: async (email, password) => start(await api('/auth/login', { method: 'POST', body: { email, password } })),
+    register: async (payload) => start(await api('/auth/register', { method: 'POST', body: payload })),
+    acceptInvite: async (token, password) => start(await api('/auth/accept-invite', { method: 'POST', body: { token, password } })),
+    logout: async () => {
+      await api('/auth/logout', { method: 'POST' }).catch(() => {})
+      markSession(false)
+      setToken(null)
+      setUser(null)
+    },
+    refreshUser: async () => setUser(await api('/auth/me')),
+    setUser,
+  }), [user, ready, start])
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
+}
+
+export const useAuth = () => useContext(AuthContext)
+export const homeFor = (user) => (user?.role === 'lawyer' ? '/lawyer' : '/client')
