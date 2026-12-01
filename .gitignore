@@ -17,6 +17,10 @@ e2e/test-results/
 e2e/playwright-report/
 e2e/.auth/
 
+# demo project (generated locally)
+/demo-video
+/pitch-deck
+
 # local data
 .data/
 *.log
