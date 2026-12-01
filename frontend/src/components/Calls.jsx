@@ -1,7 +1,8 @@
 /* Voice calls: peer-to-peer audio (with relay fallback), incoming-call alerts and assistant-handled calls. */
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
-import { Bot, Keyboard, Mic, MicOff, Phone, PhoneOff, Send } from 'lucide-react'
+import { Bot, Keyboard, Mic, MicOff, Phone, PhoneOff, Send, Square } from 'lucide-react'
 import { api } from '../lib/api'
+import { LiveVoiceSession, liveVoiceSupported } from '../lib/liveCall'
 import { rt, useEvent } from '../lib/realtime'
 import { duration } from '../lib/format'
 import { playBase64, stopSpeaking, useRecorder } from '../lib/voice'
@@ -209,7 +210,11 @@ export function CallProvider({ children }) {
     if (callRef.current?.id === c.id && phase !== 'assistant') {
       const msg = c.status === 'declined' ? 'Call declined' : c.status === 'missed' || c.status === 'no_answer' ? 'No answer' : 'Call ended'
       cleanup(msg)
-    } else if (callRef.current?.id === c.id) cleanup('Call ended')
+    } else if (callRef.current?.id === c.id) {
+      // The assistant may still be saying goodbye; the call screen hangs up when it finishes.
+      const id = c.id
+      setTimeout(() => { if (callRef.current?.id === id) cleanup('Call ended') }, 12000)
+    }
   })
   useEvent('call.signal', async ({ call_id: id, data }) => {
     if (callRef.current?.id !== id) return
@@ -284,20 +289,199 @@ function CallScreen({ call, phase, elapsed, muted, onMute, onEnd, onAssistant })
   )
 }
 
-/* -------- a call answered by the lawyer's assistant: speak, it listens, it answers aloud -------- */
-function AssistantCall({ call, elapsed, onEnd }) {
+/* -------- a call answered by the lawyer's assistant -------- */
+function AssistantCall(props) {
+  // Live, hands-free conversation where the browser supports it; recorded turns otherwise.
+  const [live, setLive] = useState(liveVoiceSupported)
+  return live
+    ? <LiveAssistantCall {...props} onFallback={() => setLive(false)} />
+    : <TurnAssistantCall {...props} />
+}
+
+/** The newest words of a line, so a caption always fits on one line and shows what is being said now. */
+export function captionTail(text, max = 72) {
+  const s = (text || '').replace(/\s+/g, ' ').trim()
+  if (s.length <= max) return s
+  const cut = s.slice(s.length - max)
+  const space = cut.indexOf(' ')
+  return `…${space > 0 && space < 20 ? cut.slice(space + 1) : cut}`
+}
+
+/** Words of `text` revealed so far for a playback position (0..1). */
+function revealed(text, frac) {
+  const words = (text || '').split(/\s+/).filter(Boolean)
+  if (frac >= 1) return words.join(' ')
+  return words.slice(0, Math.max(1, Math.ceil(words.length * frac))).join(' ')
+}
+
+/** One live caption line: the caller's words while they talk, then the reply as it's spoken. */
+function CallCaption({ caption }) {
+  if (!caption || (!caption.text && !caption.pending)) return <div className="call-caption" aria-hidden="true" />
+  return (
+    <div className={`call-caption ${caption.who}`} aria-live="polite">
+      <span className="call-caption-text">
+        {/* Right-aligned and clipped on the left, so the newest words are always visible. */}
+        {caption.text && <span className="call-caption-words"><span>{captionTail(caption.text, 110)}</span></span>}
+        {caption.pending && <span className="call-dots" aria-label="Working on a reply"><i /><i /><i /></span>}
+      </span>
+    </div>
+  )
+}
+
+/* Live voice: the caller simply talks; a one-line caption follows what's being said and replies are spoken back. */
+function LiveAssistantCall({ call, elapsed, onEnd, onFallback }) {
   const toast = useToast()
-  const [lines, setLines] = useState([])
+  const [caption, setCaption] = useState(null) // { who: 'me' | 'bot', text, pending }
+  const [mode, setMode] = useState('starting')
+  const [level, setLevel] = useState(0)
+  const [muted, setMuted] = useState(false)
+  const [typing, setTyping] = useState(false)
+  const [text, setText] = useState('')
+  const session = useRef(null)
+  const modeRef = useRef(mode)
+  modeRef.current = mode
+
+  useEffect(() => {
+    let endTimer
+    let ending = false
+    let gen = 0         // newest reply being spoken; older captions are ignored
+    let utt = 0         // utterance currently shown
+    let spoken = []     // words revealed so far, per sentence (index = seq) of the current reply
+    const mine = (words, pending = false) => setCaption({ who: 'me', text: words, pending })
+    const onEvent = (type, data) => {
+      switch (type) {
+        case 'open': setMode('listening'); break
+        case 'mic-unavailable':
+          setTyping(true)
+          toast("Microphone isn't available - you can type instead.", { error: true })
+          break
+        case 'speech':
+          if (data.on) {
+            utt = data.utt || utt + 1
+            setMode('hearing')
+            mine('', false)
+          } else if (modeRef.current === 'hearing') {
+            setMode('transcribing')
+            setCaption((c) => (c?.who === 'me' ? { ...c, pending: true } : c))
+          }
+          break
+        case 'partial':
+          if (data.utt === utt && data.text) mine(data.text, modeRef.current !== 'hearing')
+          break
+        case 'final':
+          if (data.utt !== utt) break
+          if (data.text) mine(data.text, true)
+          else {
+            setCaption((c) => (c?.who === 'me' ? null : c))
+            if (modeRef.current === 'transcribing') setMode('listening')
+          }
+          break
+        case 'status':
+          if (data.state === 'listening' && modeRef.current === 'speaking') break // still playing the reply
+          if (data.state === 'thinking') setCaption((c) => (c?.who === 'me' ? { ...c, pending: true } : { who: 'me', text: '', pending: true }))
+          if (data.state === 'listening') setCaption((c) => (c?.who === 'me' && c.pending ? { ...c, pending: false } : c))
+          setMode(data.state)
+          break
+        case 'reply':
+          if (data.gen > gen) { gen = data.gen; spoken = [] }
+          break
+        case 'say': {
+          if (data.gen < gen) break
+          if (data.gen > gen) { gen = data.gen; spoken = [] }
+          const words = revealed(data.text, data.frac)
+          if (!words || spoken[data.seq] === words) break
+          spoken[data.seq] = words
+          setCaption({ who: 'bot', text: spoken.filter(Boolean).join(' ') })
+          break
+        }
+        case 'interrupt':
+          setCaption((c) => (c?.who === 'bot' ? null : c))
+          break
+        case 'playing':
+          if (data.on) { if (!ending) setMode('speaking') } else if (ending) { clearTimeout(endTimer); endTimer = setTimeout(onEnd, 500) } else if (modeRef.current === 'speaking') setMode('listening')
+          break
+        case 'reconnecting': setMode('reconnecting'); break
+        case 'error': if (data.message) toast(data.message, { error: true }); break
+        case 'ended':
+          // The goodbye is still playing: hang up once it finishes.
+          ending = true
+          setMode('ended')
+          endTimer = setTimeout(onEnd, session.current?.playing ? 15000 : 1000)
+          break
+        case 'closed':
+          if (ending) break
+          if (!data.wasReady && ![4403, 4409, 4429].includes(data.code)) { onFallback(); break } // live voice not reachable
+          if (data.code === 4429) toast('Too many calls right now. Please try again in a few minutes.', { error: true })
+          setMode('ended')
+          endTimer = setTimeout(onEnd, data.code === 4409 ? 0 : 1200)
+          break
+        default: break
+      }
+    }
+    const s = new LiveVoiceSession({ callId: call.id, onEvent, onLevel: setLevel })
+    session.current = s
+    s.start()
+    return () => { clearTimeout(endTimer); s.close(); session.current = null }
+  }, [call.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const toggleMute = () => { const next = !muted; setMuted(next); session.current?.setMuted(next) }
+  const toggleTyping = () => setTyping((t) => !t)
+  const submit = (e) => {
+    e.preventDefault()
+    const words = text.trim()
+    if (!words) return
+    if (session.current?.sendText(words)) {
+      setCaption({ who: 'me', text: words, pending: true })
+      setText('')
+    } else toast('Still connecting - try again in a moment.', { error: true })
+  }
+
+  const active = mode === 'hearing' ? Math.max(level, 0.35) : mode === 'listening' ? level : mode === 'speaking' ? 0.5 : 0.05
+  const bars = Array.from({ length: 9 }, (_, i) => 6 + Math.round(active * 22 * (0.6 + Math.abs(Math.sin(i * 1.7 + elapsed)) * 0.4)))
+  // Only exceptional states get words; normal turn-taking is shown by the caption and the level bars.
+  const notice = mode === 'ended' ? 'Call ended' : mode === 'reconnecting' ? 'Reconnecting…' : mode === 'starting' ? 'Connecting…'
+    : muted ? "You're muted" : ''
+
+  return (
+    <div className="call-overlay" role="dialog" aria-label="Call with assistant">
+      <span className={mode === 'speaking' ? 'pulse-ring' : ''}><Avatar name={call.assistant_name} size="xl" /></span>
+      <div>
+        <div className="who">{call.assistant_name}</div>
+        <div className="state mt-4">{call.direction === 'assistant_outbound' ? 'Calling on behalf of' : 'Answering for'} {call.other?.name} · {duration(elapsed)}</div>
+      </div>
+      <div className="level" aria-hidden="true">{bars.map((h, i) => <span key={i} style={{ height: h }} />)}</div>
+      {notice ? <div className="call-caption notice" aria-live="polite"><span className="call-caption-text">{notice}</span></div> : <CallCaption caption={caption} />}
+      {typing && mode !== 'ended' && (
+        <form className="row" style={{ width: 'min(560px, 100%)' }} onSubmit={submit}>
+          <input className="input" value={text} onChange={(e) => setText(e.target.value)} placeholder="Type what you want to say" autoFocus
+            style={{ background: 'transparent', color: 'inherit', borderColor: 'currentColor' }} />
+          <button className="call-btn" style={{ width: 40, height: 40 }} aria-label="Send"><Send size={18} /></button>
+        </form>
+      )}
+      <div className="call-actions">
+        <div><button className={`call-btn ${muted ? 'on' : ''}`} onClick={toggleMute} aria-label={muted ? 'Unmute' : 'Mute'}>{muted ? <MicOff /> : <Mic />}</button><div className="call-label">{muted ? 'Unmute' : 'Mute'}</div></div>
+        {mode === 'speaking' && (
+          <div><button className="call-btn" onClick={() => session.current?.interrupt()} aria-label="Stop speaking"><Square /></button><div className="call-label">Stop</div></div>
+        )}
+        <div><button className="call-btn" onClick={toggleTyping} aria-label={typing ? 'Hide keyboard' : 'Type instead'}><Keyboard /></button><div className="call-label">Type</div></div>
+        <div><button className="call-btn solid" onClick={() => { session.current?.close(); onEnd() }} aria-label="End call"><PhoneOff /></button><div className="call-label">End</div></div>
+      </div>
+    </div>
+  )
+}
+
+/* Recorded turns: speak, it listens, it answers aloud (for browsers without live audio streaming). */
+function TurnAssistantCall({ call, elapsed, onEnd }) {
+  const toast = useToast()
+  const [caption, setCaption] = useState(null)
   const [mode, setMode] = useState('starting') // starting | speaking | listening | thinking | ended
   const [typing, setTyping] = useState(false)
   const [text, setText] = useState('')
   const rec = useRecorder({ maxSeconds: 30 })
   const vad = useRef({ heard: false, lastLoud: 0, startedAt: 0 })
   const alive = useRef(true)
-  const scroller = useRef(null)
 
   const started = useRef(null)
-  useEffect(() => { scroller.current?.scrollTo({ top: 1e6, behavior: 'smooth' }) }, [lines])
   useEffect(() => {
     alive.current = true // re-arm after a remount
     return () => { alive.current = false; rec.cancel(); stopSpeaking() }
@@ -305,9 +489,12 @@ function AssistantCall({ call, elapsed, onEnd }) {
 
   const say = async (result) => {
     if (!alive.current) return
-    setLines((xs) => [...xs, ...(result.heard ? [{ who: 'me', text: result.heard }] : []), { who: 'bot', text: result.reply }])
     setMode('speaking')
-    await playBase64(result.audio)
+    if (result.audio) {
+      setCaption({ who: 'bot', text: revealed(result.reply, 0) })
+      await playBase64(result.audio, (frac) => setCaption({ who: 'bot', text: revealed(result.reply, frac) }))
+    }
+    setCaption({ who: 'bot', text: result.reply })
     if (!alive.current) return
     if (result.end_call) { setMode('ended'); setTimeout(onEnd, 1200); return }
     listen()
@@ -328,6 +515,7 @@ function AssistantCall({ call, elapsed, onEnd }) {
 
   const send = async ({ audio, words }) => {
     setMode('thinking')
+    setCaption({ who: 'me', text: words || '', pending: true })
     const form = new FormData()
     if (audio) form.append('file', audio, 'turn.webm')
     if (words) form.append('text', words)
@@ -362,7 +550,7 @@ function AssistantCall({ call, elapsed, onEnd }) {
     api(`/calls/${call.id}/assistant/start`, { method: 'POST' }).then(say).catch((e) => { toast(e.message, { error: true }); onEnd() })
   }, [call.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const label = { starting: 'Connecting…', speaking: 'Speaking…', listening: rec.recording ? 'Listening… just talk' : 'Your turn', thinking: 'Thinking…', ended: 'Call ended' }[mode]
+  const notice = mode === 'starting' ? 'Connecting…' : mode === 'ended' ? 'Call ended' : ''
   const bars = Array.from({ length: 9 }, (_, i) => 6 + Math.round((mode === 'listening' ? rec.level : mode === 'speaking' ? 0.5 : 0.05) * 22 * (0.6 + Math.abs(Math.sin(i * 1.7 + elapsed)) * 0.4)))
 
   return (
@@ -373,10 +561,7 @@ function AssistantCall({ call, elapsed, onEnd }) {
         <div className="state mt-4">{call.direction === 'assistant_outbound' ? 'Calling on behalf of' : 'Answering for'} {call.other?.name} · {duration(elapsed)}</div>
       </div>
       <div className="level" aria-hidden="true">{bars.map((h, i) => <span key={i} style={{ height: h }} />)}</div>
-      <div className="state">{label}</div>
-      <div className="call-transcript" ref={scroller}>
-        {lines.map((l, i) => <div key={i} className={`line ${l.who === 'me' ? 'me' : ''}`}>{l.text}</div>)}
-      </div>
+      {notice ? <div className="call-caption notice"><span className="call-caption-text">{notice}</span></div> : <CallCaption caption={caption} />}
       {typing && mode === 'listening' && (
         <form className="row" style={{ width: 'min(560px, 100%)' }} onSubmit={(e) => { e.preventDefault(); if (text.trim()) { send({ words: text.trim() }); setText('') } }}>
           <input className="input" value={text} onChange={(e) => setText(e.target.value)} placeholder="Type what you want to say" autoFocus

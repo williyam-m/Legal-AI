@@ -183,12 +183,13 @@ export async function speak(text, language) {
   }
 }
 
-/** Play base64 WAV returned by the call assistant. Resolves when finished. */
-export function playBase64(b64) {
+/** Play base64 WAV returned by the call assistant. Resolves when finished; onProgress(0..1) follows playback. */
+export function playBase64(b64, onProgress) {
   return new Promise((resolve) => {
     if (!b64) { resolve(); return }
     stopSpeaking()
     const audio = new Audio(`data:audio/wav;base64,${b64}`)
+    if (onProgress) audio.ontimeupdate = () => { if (audio.duration > 0) onProgress(Math.min(1, audio.currentTime / audio.duration)) }
     current = audio
     audio.onended = () => { current = null; resolve() }
     audio.onerror = () => { current = null; resolve() }
