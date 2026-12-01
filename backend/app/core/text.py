@@ -92,6 +92,7 @@ _MD_RE = re.compile(r"(\*\*|__|`|#+\s|\[(.*?)\]\((.*?)\))")
 def speakable(text: str, limit: int = 700) -> str:
     """Strip markdown/links/emoji so text reads naturally when spoken."""
     text = re.sub(r"\[(.*?)\]\((.*?)\)", r"\1", text or "")
+    text = re.sub(r"\s?\[\d{1,2}(?:\s*,\s*\d{1,2})*\]", "", text)  # source markers such as [2]
     text = re.sub(r"https?://\S+", "", text)
     text = re.sub(r"[*_`#>|]+", "", text)
     text = re.sub(r"^\s*[-•]\s+", "", text, flags=re.M)
