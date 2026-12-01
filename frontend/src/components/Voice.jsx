@@ -1,36 +1,65 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Mic, Square, Volume2, VolumeX } from 'lucide-react'
 import { speak, stopSpeaking, transcribe, useRecorder, voiceSupported } from '../lib/voice'
 import { useToast } from './ui'
 
-/** Mic button: records, transcribes and hands the text to `onText`. */
+/**
+ * Mic button: press to talk, press again to stop and use what was said.
+ * Every state can be stopped from the same button: opening the mic (cancels), recording (stops and
+ * transcribes) and transcribing (cancels; the result is discarded). Escape stops too.
+ */
 export function DictateButton({ onText, language, size = 'btn-sm', label = 'Speak' }) {
   const toast = useToast()
-  const { recording, seconds, start, stop } = useRecorder({ maxSeconds: 90 })
+  const { recording, starting, seconds, start, stop, cancel } = useRecorder({ maxSeconds: 90 })
   const [busy, setBusy] = useState(false)
-  if (!voiceSupported()) return null
-  const toggle = async () => {
-    if (busy) return
-    if (!recording) {
-      try { await start() } catch { toast("Couldn't use the microphone. Check your browser permissions.", { error: true }) }
-      return
-    }
+  const job = useRef(0)       // bumps to discard an in-flight transcription
+  const onTextRef = useRef(onText)
+  onTextRef.current = onText
+
+  const finish = async () => {
     const result = await stop()
-    if (!result || result.seconds < 0.6) return
+    if (!result || result.seconds < 0.6 || !result.blob.size) return
+    const mine = ++job.current
     setBusy(true)
     try {
       const { text } = await transcribe(result.blob, language)
-      if (text) onText(text)
+      if (mine !== job.current) return
+      if (text) onTextRef.current(text)
       else toast("Didn't catch that. Please try again.", { error: true })
     } catch (e) {
-      toast(e.message, { error: true })
-    } finally { setBusy(false) }
+      if (mine === job.current) toast(e.message, { error: true })
+    } finally {
+      if (mine === job.current) setBusy(false)
+    }
   }
+
+  const toggle = async () => {
+    if (busy) { job.current += 1; setBusy(false); return } // stop waiting for the transcript
+    if (starting) { cancel(); return }
+    if (recording) { await finish(); return }
+    try {
+      await start()
+    } catch {
+      toast("Couldn't use the microphone. Check your browser permissions.", { error: true })
+    }
+  }
+
+  // Escape stops a recording (and uses it) from anywhere on the page.
+  useEffect(() => {
+    if (!recording && !starting) return undefined
+    const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); if (starting) cancel(); else finish() } }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }) // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!voiceSupported()) return null
+  const live = recording || starting
+  const title = busy ? 'Cancel' : starting ? 'Cancel' : recording ? 'Stop and use what I said' : label
   return (
-    <button type="button" className={`btn btn-ghost btn-icon ${size}`} onClick={toggle}
-      title={recording ? 'Stop and use what I said' : label} aria-label={recording ? 'Stop recording' : label}
-      style={recording ? { background: 'var(--fg)', color: 'var(--bg)', width: 'auto', padding: '0 10px' } : undefined}>
-      {busy ? <span className="spinner" /> : recording ? <><Square size={14} /><span className="small">{seconds}s</span></> : <Mic />}
+    <button type="button" className={`btn btn-ghost btn-icon ${size} ${live ? 'dictating' : ''}`} onClick={toggle}
+      title={title} aria-label={busy ? 'Cancel transcription' : starting ? 'Cancel recording' : recording ? 'Stop recording' : label}
+      aria-pressed={live}>
+      {busy ? <span className="spinner" /> : live ? <><Square size={12} fill="currentColor" /><span className="small">{starting ? '…' : `${seconds}s`}</span></> : <Mic />}
     </button>
   )
 }

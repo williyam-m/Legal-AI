@@ -12,12 +12,19 @@ export function pickMime() {
 
 export const voiceSupported = () => typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined'
 
-/** Record from the microphone. stop() resolves with { blob, seconds }. */
+/**
+ * Record from the microphone. stop() resolves with { blob, seconds, mime } (or null).
+ * `starting` is true while the browser opens the microphone (permission prompt); a stop/cancel
+ * during that time is honoured as soon as the microphone opens, so a stream is never left running.
+ */
 export function useRecorder({ maxSeconds = 120 } = {}) {
   const [recording, setRecording] = useState(false)
+  const [starting, setStarting] = useState(false)
   const [seconds, setSeconds] = useState(0)
   const [level, setLevel] = useState(0)
   const rec = useRef(null)
+  const opening = useRef(null) // { promise, abort } while getUserMedia is pending
+  const mounted = useRef(true)
 
   const cleanup = useCallback(() => {
     const r = rec.current
@@ -27,15 +34,38 @@ export function useRecorder({ maxSeconds = 120 } = {}) {
     r.stream.getTracks().forEach((t) => t.stop())
     r.ctx?.close().catch(() => {})
     rec.current = null
-    setRecording(false)
-    setLevel(0)
+    if (mounted.current) { setRecording(false); setLevel(0) }
   }, [])
 
-  useEffect(() => cleanup, [cleanup])
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      if (opening.current) opening.current.abort = true
+      const r = rec.current
+      if (r) { r.recorder.onstop = null; try { r.recorder.stop() } catch { /* already stopped */ } }
+      cleanup()
+    }
+  }, [cleanup])
 
   const start = useCallback(async () => {
     if (rec.current) return
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
+    if (opening.current) { await opening.current.promise.catch(() => {}); return } // already opening: never open a second stream
+    const pending = { abort: false }
+    pending.promise = navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
+    opening.current = pending
+    setStarting(true)
+    let stream
+    try {
+      stream = await pending.promise
+    } finally {
+      opening.current = null
+      if (mounted.current) setStarting(false)
+    }
+    if (pending.abort || !mounted.current || rec.current) { // stopped (or unmounted) while the mic was opening
+      stream.getTracks().forEach((t) => t.stop())
+      return
+    }
     const mime = pickMime()
     const recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined)
     const chunks = []
@@ -59,9 +89,9 @@ export function useRecorder({ maxSeconds = 120 } = {}) {
       tick()
     } catch { /* level meter is optional */ }
     const timer = setInterval(() => {
-      const s = Math.round((Date.now() - started) / 1000)
+      const s = Math.min(maxSeconds, Math.round((Date.now() - started) / 1000))
       setSeconds(s)
-      if (s >= maxSeconds) rec.current?.recorder.state === 'recording' && rec.current.recorder.stop()
+      if (s >= maxSeconds && rec.current?.recorder.state === 'recording') { clearInterval(timer); rec.current.recorder.stop() }
     }, 250)
     rec.current = { stream, recorder, chunks, started, timer, ctx, raf, mime: recorder.mimeType || mime || 'audio/webm' }
     recorder.start(250)
@@ -70,21 +100,36 @@ export function useRecorder({ maxSeconds = 120 } = {}) {
   }, [maxSeconds])
 
   const stop = useCallback(() => new Promise((resolve) => {
+    if (opening.current) { opening.current.abort = true; resolve(null); return }
     const r = rec.current
     if (!r) { resolve(null); return }
+    if (r.stopping) { r.stopping.push(resolve); return } // pressed again while finishing
+    r.stopping = [resolve]
+    let done = false
     const finish = () => {
+      if (done) return
+      done = true
+      clearTimeout(guard)
       const blob = new Blob(r.chunks, { type: r.mime.split(';')[0] })
       const secs = (Date.now() - r.started) / 1000
-      cleanup()
-      resolve({ blob, seconds: secs, mime: r.mime })
+      if (rec.current === r) cleanup()
+      const result = { blob, seconds: secs, mime: r.mime }
+      for (const fn of r.stopping) fn(result)
     }
+    // Some browsers never fire "stop" (device unplugged, track ended): don't leave the mic on.
+    const guard = setTimeout(finish, 1500)
+    r.recorder.onstop = finish
     if (r.recorder.state === 'inactive') finish()
-    else { r.recorder.onstop = finish; r.recorder.stop() }
+    else { try { r.recorder.stop() } catch { finish() } }
   }), [cleanup])
 
-  const cancel = useCallback(() => { const r = rec.current; if (r) { r.recorder.onstop = null; try { r.recorder.stop() } catch { /* */ } cleanup() } }, [cleanup])
+  const cancel = useCallback(() => {
+    if (opening.current) opening.current.abort = true
+    const r = rec.current
+    if (r) { r.recorder.onstop = null; try { r.recorder.stop() } catch { /* already stopped */ } cleanup() }
+  }, [cleanup])
 
-  return { recording, seconds, level, start, stop, cancel }
+  return { recording, starting, seconds, level, start, stop, cancel }
 }
 
 export function extFor(mime) {
