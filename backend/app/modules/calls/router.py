@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, File, Form, Query, UploadFile
+from fastapi import APIRouter, File, Form, Query, UploadFile, WebSocket
 from pydantic import BaseModel, Field
 
 from app.core.database import commit
@@ -81,6 +81,14 @@ async def assistant_start(call_id: uuid.UUID, principal: CurrentUser, db: DB) ->
     result = await service.assistant_start(db, principal, call_id)
     await commit(db)
     return result
+
+
+@router.websocket("/{call_id}/live")
+async def live_call(ws: WebSocket, call_id: uuid.UUID) -> None:
+    """Live voice with the assistant: streamed speech in, live captions and spoken replies out."""
+    from app.modules.calls.live import handle
+
+    await handle(ws, call_id)
 
 
 @router.post("/{call_id}/assistant/turn")

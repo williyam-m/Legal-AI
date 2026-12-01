@@ -448,7 +448,7 @@ def _outbound_opening(call: Call, client: User, lawyer: User, cfg: AssistantConf
     return f"{opener} {script} Do you have any questions?"
 
 
-async def assistant_start(db: AsyncSession, principal: Any, call_id: uuid.UUID) -> dict[str, Any]:
+async def assistant_start(db: AsyncSession, principal: Any, call_id: uuid.UUID, *, speak: bool = True) -> dict[str, Any]:
     call, lawyer, client, cfg = await _assistant_call(db, principal, call_id)
     existing = [t for t in (call.transcript or []) if t.get("role") == "assistant"]
     if existing:  # reconnect: repeat the last thing said
@@ -464,7 +464,10 @@ async def assistant_start(db: AsyncSession, principal: Any, call_id: uuid.UUID) 
     language = client.preferred_language or "en"
     reply, language = await agent.translate_text(reply, language) if not existing else (reply, language)
     await db.flush()
-    return {"reply": reply, "language": language, "end_call": False, **(await _speak(reply, language))}
+    result = {"reply": reply, "language": language, "end_call": False, "assistant_name": cfg.persona.name}
+    if speak:
+        result.update(await _speak(reply, language))
+    return result
 
 
 async def _confirm_reply(db: AsyncSession, call: Call, client: User, lawyer: User, cfg: AssistantConfig, text: str) -> str | None:
@@ -504,12 +507,30 @@ async def assistant_turn(
     if not said:
         reply = "Sorry, I didn't catch that. Could you say it again?"
         return {"heard": "", "reply": reply, "language": "en", "end_call": False, **(await _speak(reply, "en"))}
+    result = await _respond_turn(db, call, lawyer, client, cfg, said, language)
+    return {**result, **(await _speak(result["reply"], result["language"]))}
+
+
+async def assistant_live_turn(
+    db: AsyncSession, principal: Any, call_id: uuid.UUID, *, said: str, language: str | None
+) -> dict[str, Any]:
+    """One turn of a live (streamed) call: speech was already transcribed; audio is produced by the caller."""
+    call, lawyer, client, cfg = await _assistant_call(db, principal, call_id)
+    said = (said or "").strip()
+    if not said:
+        raise bad_request("Say something, or type a reply.")
+    return await _respond_turn(db, call, lawyer, client, cfg, said, language)
+
+
+async def _respond_turn(
+    db: AsyncSession, call: Call, lawyer: User, client: User, cfg: AssistantConfig, said: str, language: str | None
+) -> dict[str, Any]:
     if len(call.transcript or []) >= MAX_TURNS * 2:
         reply = f"I've noted everything for {display_name(lawyer.full_name, 'lawyer')}. Thank you for calling, goodbye!"
         _add_turn(call, "client", said)
         _add_turn(call, "assistant", reply)
         await finish(db, call, "ended", "assistant_ended")
-        return {"heard": said, "reply": reply, "language": "en", "end_call": True, **(await _speak(reply, "en"))}
+        return {"heard": said, "reply": reply, "language": "en", "end_call": True}
 
     _add_turn(call, "client", said)
     end_call = False
@@ -532,8 +553,7 @@ async def assistant_turn(
     await db.flush()
     if end_call:
         await finish(db, call, "ended", "assistant_ended")
-    return {"heard": said, "reply": reply, "language": reply_lang, "end_call": end_call,
-            **(await _speak(reply, reply_lang))}
+    return {"heard": said, "reply": reply, "language": reply_lang, "end_call": end_call}
 
 
 # ---------------------------------------------------------------- history
