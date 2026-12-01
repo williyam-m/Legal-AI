@@ -7,7 +7,10 @@ import { ClientHome, MyLawyers } from './pages/client/ClientPages'
 import AssistantSettings from './pages/lawyer/AssistantSettings'
 import { ClientDetail, ClientsList } from './pages/lawyer/Clients'
 import LawyerHome from './pages/lawyer/LawyerHome'
+import { ClientDrafts, ClientDraftView, DraftEditor, DraftsPage, NewDraft } from './pages/lawyer/Drafts'
 import { AccountSettings, CallsPage, DocumentsPage, LawyerProfileSettings } from './pages/lawyer/LawyerMisc'
+import Research from './pages/lawyer/Research'
+import { AnalysisView, ReviewPage } from './pages/lawyer/Review'
 import Requests from './pages/lawyer/Requests'
 import { AcceptInvite, SignIn, SignUp } from './pages/public/Auth'
 import ForClients from './pages/public/ForClients'
@@ -65,6 +68,12 @@ export default function App() {
         <Route path="messages" element={<Messages />} />
         <Route path="calls" element={<CallsPage />} />
         <Route path="documents" element={<DocumentsPage />} />
+        <Route path="drafts" element={<DraftsPage />} />
+        <Route path="drafts/new" element={<NewDraft />} />
+        <Route path="drafts/:draftId" element={<DraftEditor />} />
+        <Route path="review" element={<ReviewPage />} />
+        <Route path="review/:analysisId" element={<AnalysisView />} />
+        <Route path="research" element={<Research />} />
         <Route path="assistant" element={<AssistantSettings />} />
         <Route path="guides" element={<GuidesList base="/lawyer/guides" embedded />} />
         <Route path="guides/:slug" element={<GuideDetail base="/lawyer/guides" embedded />} />
@@ -81,6 +90,8 @@ export default function App() {
         <Route path="calendar" element={<CalendarPage />} />
         <Route path="messages" element={<Messages />} />
         <Route path="documents" element={<DocumentsPage />} />
+        <Route path="drafts" element={<ClientDrafts />} />
+        <Route path="drafts/:draftId" element={<ClientDraftView />} />
         <Route path="guides" element={<GuidesList base="/client/guides" embedded />} />
         <Route path="guides/:slug" element={<GuideDetail base="/client/guides" embedded />} />
         <Route path="settings" element={<AccountSettings />} />

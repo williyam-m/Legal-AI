@@ -94,6 +94,23 @@ export async function api(path, { method = 'GET', body, form, query, signal, raw
   return res.json()
 }
 
+/** Download a file from an authenticated endpoint (Word exports, CSV tables). */
+export async function downloadFile(path, fallbackName = 'download', query) {
+  const res = await api(path, { raw: true, query })
+  const blob = await res.blob()
+  const cd = res.headers.get('Content-Disposition') || ''
+  const m = cd.match(/filename\*=UTF-8''([^;]+)/i) || cd.match(/filename="?([^";]+)"?/i)
+  const name = m ? decodeURIComponent(m[1]) : fallbackName
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 2000)
+}
+
 /** Read an NDJSON stream, calling onEvent for each JSON line. */
 export async function readNdjson(res, onEvent) {
   const reader = res.body.getReader()

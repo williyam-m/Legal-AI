@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   Bell, BookOpen, Bot, Briefcase, CalendarDays, FileText, Home, Inbox, LogOut, Menu, MessageSquare, Moon,
-  Phone, Search, Settings, Sun, UserRound, Users,
+  PenLine, Phone, Scale, Search, Settings, ShieldCheck, Sun, UserRound, Users,
 } from 'lucide-react'
 import { api } from '../lib/api'
 import { useAuth } from '../lib/auth'
@@ -22,6 +22,10 @@ const LAWYER_NAV = [
   { to: '/lawyer/messages', label: 'Messages', icon: MessageSquare, badge: 'unread' },
   { to: '/lawyer/calls', label: 'Calls', icon: Phone },
   { to: '/lawyer/documents', label: 'Documents', icon: FileText },
+  { section: 'Legal work' },
+  { to: '/lawyer/drafts', label: 'Drafting', icon: PenLine },
+  { to: '/lawyer/review', label: 'Review', icon: ShieldCheck },
+  { to: '/lawyer/research', label: 'Research', icon: Scale },
   { section: 'Assistant' },
   { to: '/lawyer/assistant', label: 'My assistant', icon: Bot },
   { to: '/lawyer/guides', label: 'Law library', icon: BookOpen },
@@ -36,6 +40,7 @@ const CLIENT_NAV = [
   { to: '/client/calendar', label: 'Appointments', icon: CalendarDays },
   { to: '/client/messages', label: 'Messages', icon: MessageSquare, badge: 'unread' },
   { to: '/client/documents', label: 'Documents', icon: FileText },
+  { to: '/client/drafts', label: 'Drafts for review', icon: PenLine },
   { section: 'Help' },
   { to: '/client/guides', label: 'Know your rights', icon: BookOpen },
   { to: '/client/settings', label: 'Settings', icon: Settings },
