@@ -199,6 +199,18 @@ async def _load_source(db: AsyncSession, source_type: str, source_id: uuid.UUID)
             "title": f"Hearing on {fmt_date(hearing.starts_at)}", "text": "\n".join(bits), "visibility": "client",
         }
 
+    if source_type == "draft":
+        from app.modules.studio.models import Draft
+
+        draft = await db.get(Draft, source_id)
+        if draft is None or not draft.body.strip():
+            return None
+        return {
+            "tenant_id": draft.tenant_id, "case_id": draft.case_id, "client_id": draft.client_id,
+            "title": f"Draft: {draft.title} (v{draft.version})", "text": draft.body,
+            "visibility": "client" if draft.shared_at else "internal",
+        }
+
     if source_type == "call":
         row = (
             await db.execute(

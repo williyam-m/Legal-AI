@@ -29,6 +29,7 @@ from app.modules.knowledge.router import router as knowledge_router
 from app.modules.lawyers.router import router as lawyers_router
 from app.modules.notifications.router import router as notifications_router
 from app.modules.realtime.router import router as realtime_router
+from app.modules.studio.router import router as studio_router
 from app.modules.voice.router import router as voice_router
 
 import app.models  # noqa: F401  (register every table)
@@ -71,7 +72,7 @@ def create_app() -> FastAPI:
     for r in (
         health_router, auth_router, india_router, lawyers_router, engagements_router, cases_router,
         calendar_router, chat_router, calls_router, documents_router, knowledge_router, assistant_router,
-        notifications_router, voice_router, dashboard_router, realtime_router,
+        notifications_router, voice_router, dashboard_router, realtime_router, studio_router,
     ):
         api.include_router(r)
     app.include_router(api)

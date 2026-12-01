@@ -105,6 +105,20 @@ async def refresh_case_brief(ctx: dict[str, Any], case_id: str) -> None:
         await refresh_brief(db, _uuid(case_id))
 
 
+async def generate_draft(ctx: dict[str, Any], draft_id: str) -> None:
+    from app.modules.studio.drafting import generate
+
+    async with session_scope() as db:
+        await generate(db, _uuid(draft_id))
+
+
+async def run_analysis(ctx: dict[str, Any], analysis_id: str) -> None:
+    from app.modules.studio.review import run
+
+    async with session_scope() as db:
+        await run(db, _uuid(analysis_id))
+
+
 async def backfill_embeddings(ctx: dict[str, Any]) -> None:
     """Embed anything stored while the embedding model was unavailable."""
     from app.modules.knowledge.service import backfill_embeddings as knowledge_backfill
@@ -177,6 +191,6 @@ TASKS = {
     for fn in (
         assistant_reply, run_outreach, outreach_sweep, call_ring_timeout, summarize_call, stale_calls,
         transcribe_voice_message, process_document, index_memory, refresh_case_brief, backfill_embeddings,
-        google_push_event, google_delete_event, google_initial_sync, google_pull_all,
+        generate_draft, run_analysis, google_push_event, google_delete_event, google_initial_sync, google_pull_all,
     )
 }
