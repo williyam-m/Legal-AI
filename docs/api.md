@@ -96,6 +96,45 @@ Base path: `/api`. Interactive schema at `/api/docs` (disabled when `APP_ENV=pro
 | POST | `/calls/{id}/assistant` | Caller hands over to the assistant while ringing |
 | POST | `/calls/{id}/assistant/start` | Opening line `{reply, language, audio (base64 WAV)}` |
 | POST | `/calls/{id}/assistant/turn` | multipart `file` (speech) or `text` → `{heard, reply, language, end_call, audio}` |
+| WS | `/calls/{id}/live` | Live voice with the assistant (see below) |
+
+### Live call WebSocket (`/api/calls/{id}/live`)
+1. Send `{"type":"auth","token"}` within 10 s. Only the client of an active assistant-handled call may connect (close codes: 4401 auth, 4403 not allowed, 4409 call over, 4429 rate limited).
+2. Server sends `{"type":"ready","sample_rate":16000}`. Send `{"type":"start"}` to hear the greeting.
+
+Client → server: binary frames of 16 kHz mono 16-bit little-endian PCM (any size up to 64 KB); `text {text}` (typed line); `flush` (finished speaking); `playback {playing}` (whether the reply is audible); `interrupt`; `ping`.
+
+Server → client: `speech {on, utt}`, `partial {text, utt}` (live caption), `final {text, utt, language}`, `status {state: listening|transcribing|thinking}`, `reply {text, language, gen, end_call}`, `audio {gen, seq, data (base64 WAV or null → use browser speech), text, language, last}`, `interrupt` (stop playback), `ended`, `error {message}`, `pong`.
+
+## Drafting
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET | `/drafting/templates` | lawyer | Built-in and practice templates, categories, free-form kinds, languages |
+| GET | `/drafting/templates/{key}` | lawyer | Built-in template body and fields |
+| POST / GET / PUT / DELETE | `/drafting/custom-templates[/{id}]` | lawyer | Practice templates `{title, category, description, body}` |
+| POST | `/drafting/custom-templates/from-document` | lawyer | `{document_id, title?, category}` |
+| POST | `/drafts/prepare` | lawyer | `{template_key\|template_id\|kind, case_id?, client_id?, instructions}` → facts found + questions |
+| POST | `/drafts` | lawyer | Same plus `{title, answers, language}`; drafted in the background (`draft.updated` event) |
+| GET | `/drafts?case_id=&status=&q=` | any | Lawyers: practice drafts. Clients: drafts shared with them |
+| GET / PATCH / DELETE | `/drafts/{id}` | lawyer (GET: client if shared) | PATCH `{body, title?, note?}` saves a new version |
+| POST | `/drafts/{id}/retry\|refine\|restore\|share\|finalize\|save-document` | lawyer | `refine {passage, instruction}` → `{revised, segments}`; `restore {version_id}`; `share {message?}`; `finalize {save_to_documents}` |
+| POST | `/drafts/{id}/respond` | client | `{decision: approve\|changes, comment?}` |
+| GET | `/drafts/{id}/versions/{version_id}` | lawyer | |
+| GET | `/drafts/{id}/export?version_id=` | any with access | Word (.docx) |
+
+## Review & research
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET | `/review/presets` | lawyer | Playbooks (built-in + practice), table presets, languages, kinds |
+| POST / PUT / DELETE | `/review/playbooks[/{id}]` | lawyer | `{name, description, doc_kind, rules: [{topic, position, keywords, risk, required, preferred}]}` |
+| POST | `/analyses` | lawyer | `{kind: review\|table\|compare\|translate\|chronology, sources: [{type: document\|draft\|version\|text, id?, text?, name?}], case_id?, playbook_key?\|playbook_id?, columns?, preset?, target_language?, title?}`; runs in the background (`analysis.updated` event) |
+| GET | `/analyses?kind=&case_id=` · `/analyses/{id}` | lawyer | |
+| DELETE | `/analyses/{id}` · POST `/analyses/{id}/rerun` | lawyer | |
+| POST | `/analyses/{id}/findings/{i}` | lawyer | `{state: open\|accepted\|resolved\|dismissed}` |
+| POST | `/analyses/{id}/findings/{i}/apply` | lawyer | Writes the suggested wording into the reviewed draft `{text?}` |
+| POST | `/analyses/{id}/to-draft` | lawyer | Save a translation as a draft |
+| GET | `/analyses/{id}/export` | lawyer | Word report / redline, or CSV for tables |
+| POST | `/research/ask` | lawyer | `{question, scope: all\|law\|matter, case_id?, history?, language?, jurisdiction?}` → NDJSON: `sources`, `delta`…, `done` |
 
 ## Documents
 | Method | Path | Notes |
@@ -129,4 +168,4 @@ Base path: `/api`. Interactive schema at `/api/docs` (disabled when `APP_ENV=pro
 
 Client → server: `ping`, `typing {conversation_id}`, `call.signal {call_id, data: {type: offer|answer|ice|ready, …}}`.
 
-Server → client events (`{"type", "data"}`): `message.new`, `message.updated`, `conversation.read`, `typing`, `presence.updated`, `notification.new`, `engagement.updated`, `case.updated`, `task.updated`, `document.updated`, `calendar.updated`, `assistant.action`, `outreach.updated`, `call.incoming`, `call.accepted`, `call.assistant`, `call.ended`, `call.signal`.
+Server → client events (`{"type", "data"}`): `message.new`, `message.updated`, `conversation.read`, `typing`, `presence.updated`, `notification.new`, `engagement.updated`, `case.updated`, `task.updated`, `document.updated`, `calendar.updated`, `assistant.action`, `outreach.updated`, `call.incoming`, `call.accepted`, `call.assistant`, `call.ended`, `call.signal`, `draft.updated`, `analysis.updated`.

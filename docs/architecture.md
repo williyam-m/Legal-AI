@@ -82,7 +82,10 @@ backend/
     │   ├── cases/              cases, stages, hearings, tasks, notes, timeline
     │   ├── calendar/           events, free slots, booking, ICS feed, Google Calendar sync
     │   ├── chat/               conversations, messages, voice notes, read receipts, typing
-    │   ├── calls/              WebRTC signalling, TURN credentials, assistant-handled calls, call log
+    │   ├── calls/              WebRTC signalling, TURN credentials, assistant-handled calls, call log,
+    │   │                       live voice (`live.py`: streamed speech, captions, barge-in)
+    │   ├── studio/             drafting (templates, versions, client approval, Word export), review
+    │   │                       (playbooks, tables, comparison, translation, chronology), cited research
     │   ├── documents/          upload, OCR, classification, information extraction, sharing
     │   ├── memory/             case memory (hybrid search) and rolling case briefs
     │   ├── knowledge/          Indian-law guides (seeded content), retrieval, grounded answers
@@ -106,7 +109,8 @@ frontend/
 └── src/
     ├── main.jsx, App.jsx               routes (public, /lawyer/*, /client/*) and role guards
     ├── lib/                            api (token + refresh), auth context, realtime (WS), hooks,
-    │                                   format (IST dates), voice (recording, STT/TTS playback)
+    │                                   format (IST dates), voice (recording, STT/TTS playback),
+    │                                   liveCall (mic → 16 kHz PCM stream, chunked playback, barge-in)
     ├── components/                     Shell (sidebar, notifications), PublicLayout, AIChatBar,
     │                                   Calls (WebRTC + assistant call UI), Documents, LocationPicker,
     │                                   LawyerCard, Voice buttons, ui (modal, toast, markdown, …)
@@ -114,7 +118,8 @@ frontend/
     │                                   ScrubHead, ScrubText, FeatureGrid, Points, CtaBand, Ticker)
     ├── pages/public/                   Home, ForClients, ForLawyers, Auth (sign in/up, invite)
     ├── pages/shared/                   Directory, LawyerProfile, Cases, CaseDetail, Calendar, Messages, Guides
-    ├── pages/lawyer/                   LawyerHome, Requests, Clients, AssistantSettings, LawyerMisc
+    ├── pages/lawyer/                   LawyerHome, Requests, Clients, AssistantSettings, LawyerMisc,
+    │                                   Drafts (drafting + client review pages), Review, Research
     ├── pages/client/                   ClientPages (home, my lawyers + booking)
     ├── lib/scroll.js                   Scroll-linked animation engine (progress → CSS variables / callbacks)
     └── styles/                         base.css (design tokens, light/dark), app.css, landing.css,

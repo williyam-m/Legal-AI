@@ -60,10 +60,19 @@ users ── calendar_connections (Google tokens, feed token)
 | Table | Key columns |
 |---|---|
 | `documents` | `case_id?`, `client_id`, `uploaded_by`, `uploader_role`, `original_name`, `stored_path`, `mime_type`, `size_bytes`, `sha256`, `visibility`, `status` (uploaded\|processing\|ready\|failed), `doc_type`, `title`, `summary`, `extracted` JSONB (`fields`: case numbers, CNR, FIR, sections, amounts, dates, next dates, courts, police stations, parties, deadlines, action items), `text_content`, `page_count`, `ocr_used`, `error` |
-| `memory_items` | `tenant_id`, `case_id?`, `client_id?`, `source_type` (case\|document\|message\|note\|event\|hearing\|call), `source_id`, `chunk_index`, `title`, `content`, `visibility`, `embedding vector(1024)` (HNSW cosine), `tsv` (generated full-text, GIN) |
+| `memory_items` | `tenant_id`, `case_id?`, `client_id?`, `source_type` (case\|document\|message\|note\|event\|hearing\|call\|draft), `source_id`, `chunk_index`, `title`, `content`, `visibility`, `embedding vector(1024)` (HNSW cosine), `tsv` (generated full-text, GIN) |
 | `case_memories` | PK `case_id`; `summary` (lawyer), `client_summary`, `key_facts`, `next_steps`, `risks` (JSONB), `source_hash` (skip regeneration when unchanged), `generated_by` (assistant\|fallback) |
 | `knowledge_articles` | `slug`, `title`, `category`, `summary`, `body_md`, `tags[]`, `practice_areas[]`, `reading_minutes`, `content_hash` |
 | `knowledge_chunks` | `article_id`, `chunk_index`, `heading`, `content`, `embedding vector(1024)` (HNSW), `tsv` (GIN) |
+
+### Legal work (drafting, review)
+| Table | Key columns |
+|---|---|
+| `draft_templates` | `tenant_id`, `created_by`, `title`, `category` (notice\|agreement\|petition\|affidavit\|opinion\|custom), `description`, `body` (`{{field}}` / `{{ai.part}}` slots), `fields` JSONB |
+| `drafts` | `tenant_id`, `case_id?`, `client_id?`, `created_by`, `title`, `kind`, `template_key?` (built-in) / `template_id?`, `instructions`, `answers` JSONB, `body`, `language`, `status` (generating\|draft\|client_review\|changes_requested\|approved\|final\|failed), `version`, `client_comment`, `shared_at`, `responded_at`, `document_id?` (saved Word copy), `error` |
+| `draft_versions` | `draft_id`, `version` (unique per draft), `body`, `note`, `created_by` |
+| `playbooks` | `tenant_id`, `name`, `description`, `doc_kind`, `rules` JSONB (`topic`, `position`, `keywords`, `risk`, `required`, `preferred`) |
+| `analyses` | `tenant_id`, `case_id?`, `created_by`, `kind` (review\|table\|compare\|translate\|chronology), `title`, `status` (processing\|ready\|failed), `inputs` JSONB (source texts snapshot), `params` JSONB (playbook snapshot, columns, target language), `result` JSONB, `error`, `completed_at` |
 
 ### Calendar & assistant
 | Table | Key columns |

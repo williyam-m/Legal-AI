@@ -56,10 +56,40 @@ context → understand ─┬─ scheduling  (book / cancel / list appointments,
 `AssistantConfig` (validated JSON per lawyer): on/off; persona (name, tone, languages, greeting with placeholders, extra instructions); chat mode; call mode and ring seconds; capabilities (share updates, share hearing dates, book appointments, answer legal questions, take messages, remind about documents); office hours and days; appointment length, buffer, notice, horizon, meeting types, auto-confirm; reminder rules per kind (channel + offsets), quiet hours, attempts, retry interval; escalation keywords. A **Try it out** panel dry-runs the assistant as any client without side effects.
 
 ## 9. AI chat bar ("Ask Legal AI")
-Floating on every signed-in page (⌘/Ctrl + J), plus inline on case pages and the guides page. Answers stream (NDJSON). Context: Indian-law guides (+ old→new section mapping), the open case's memory when on a case page (client-visible only for clients), and for lawyers their 7-day agenda and open tasks. Voice input and read-aloud are built in; sources link to guides.
+Floating on every signed-in page (⌘/Ctrl + J), plus inline on case pages and the guides page. Answers stream (NDJSON). Context: Indian-law guides (+ old→new section mapping), the open case's memory when on a case page (client-visible only for clients), and for lawyers their 7-day agenda and open tasks. Voice input and read-aloud are built in; sources link to guides. The mic button is a toggle: press to talk, press again (or Escape) to stop and insert the words; pressing it while the microphone is opening or while the words are being transcribed cancels.
 
 ## 10. Speech (STT / TTS)
 `/voice/transcribe` (faster-whisper, auto language) and `/voice/speak` (Piper voices: English, Hindi, Tamil, Telugu, Malayalam, Kannada, Marathi, Gujarati; browser speech as a fallback). Used for voice notes, dictating case notes and hearing outcomes, voice questions in the chat bar, read-aloud of answers/briefs/guides, and assistant calls.
+
+## 10a. Live voice on assistant calls
+When the assistant takes a call, the caller simply talks - no button to press per turn.
+* The browser streams the microphone as 16 kHz mono PCM over `WS /api/calls/{id}/live` (AudioWorklet; ScriptProcessor on older browsers).
+* The server detects where each utterance starts and stops (adaptive noise floor, hysteresis, 750 ms end-of-speech pause, short clicks ignored), sends **live captions** while the caller is speaking, and transcribes the full utterance when they stop (faster-whisper on raw samples; common silence hallucinations are filtered; the detected language is remembered for later turns).
+* The reply comes from the same assistant as typed calls (bookings, case facts, escalation to the lawyer) and is **spoken sentence by sentence**, so playback starts before the whole answer is synthesised. Without server voices the browser's own speech is used.
+* **Barge-in**: speaking over the reply stops playback at once and the assistant listens. A stricter threshold applies while the reply plays so echo doesn't interrupt it.
+* The call screen shows **one live caption line** instead of a chat transcript: the caller's words as they speak (with a small "working" indicator once they stop), then the reply, revealed word by word in step with the voice. Long lines show their newest words. Turn-taking is shown by the level bars only - no "your turn"/"listening" prompts; words appear only for connecting, reconnecting, muted and call ended. The full transcript stays in the call log.
+* Mute, "stop speaking", and a keyboard for typed lines are available during the call. Browsers without streaming audio fall back to recorded turns (`POST /calls/{id}/assistant/turn`) with the same caption.
+
+## 10b. Drafting
+Lawyers draft notices, agreements, petitions, affidavits and letters at **Drafting**.
+* **Templates**: built-in Indian formats (Section 138 cheque-dishonour notice, money demand notice, reply to a legal notice, 11-month residential rental agreement, mutual NDA, services agreement, regular bail application under BNSS, consumer complaint before the District Commission, general affidavit) plus the practice's own templates, written by hand or created from an uploaded precedent. Templates use `{{field}}` slots for facts and `{{ai.part}}` slots for passages the assistant writes.
+* **From instructions**: any document type can be drafted from plain instructions; the assistant first asks for up to five missing facts.
+* **Facts from the matter**: client, opposing party, court, sections, case number, amounts, FIR and police station are pre-filled from the case and its documents (each shows where it came from). The model writes only narrative passages; it never invents names, dates, amounts, sections or citations, and anything unknown is left as a visible blank `[● label]` listed in a "To fill" panel.
+* **Editing**: in-browser editor with versioning (every save is a version; view, export, restore or compare any version), and **clause rewrite** - select text, say how it should change, and accept the redlined suggestion.
+* **Language**: drafts can be produced in any supported Indian language.
+* **Client approval**: share a version with the client, who reads and downloads it and approves or asks for changes (with notifications and case timeline entries both ways).
+* **Finalise** and **export to Word** (.docx); a copy can be saved privately to the matter's documents and is indexed into case memory.
+
+## 10c. Review
+At **Review**, lawyers run background analyses on documents, drafts or pasted text. Results arrive by notification and every point links back to its source text.
+* **Playbook review**: an agreement is split into clauses and checked against a playbook of standard positions (built in: commercial agreements, leases, NDAs - all Indian law; or the practice's own). Each point is In line / Deviates / Missing with a risk level, the supporting quote (verified word-for-word against the clause), and suggested wording. Points can be accepted, dismissed or - for drafts - **applied to the draft** as a new version.
+* **Table review**: the same columns pulled from up to 15 documents into one grid (presets for commercial agreements, leases and case records, or custom columns). Each cell shows the quote and paragraph it came from; cells whose quote can't be matched exactly are marked for checking. Exports to CSV.
+* **Compare versions**: clause-aligned comparison of two documents or draft versions with word-level redlines, substantive vs wording-only classification, grouping by topic (payment, liability, termination…), a short explanation of what each substantive change means, and a full-document redline. Exports a redlined Word file.
+* **Translate**: paragraph-by-paragraph translation shown side by side, with paragraphs that may not have translated fully flagged; save the result as an editable draft or export to Word.
+* **Chronology**: a dated list of events built from every readable document in a case plus its filing date and hearings, each linked to the sentence it was taken from. Exports to Word.
+
+## 10d. Research
+At **Research**, lawyers ask legal questions and get streamed answers drawn **only** from numbered sources: the legal guides, the IPC/CrPC/IEA → BNS/BNSS/BSA section map and, if chosen, the practice's own matters. Answers cite sources inline as [1], [2]; clicking a citation shows the exact passage. Citations to sources that weren't supplied are removed. Options: scope (law, matters or both), apply to a specific case's facts, focus on a state, answer language, and follow-up questions.
 
 ## 11. Documents
 Upload (PDF, images, Word, text; 20 MB; type checked by content) → background processing: text extraction (pypdf), OCR for scans/photos (Tesseract eng+tam), classification (FIR, chargesheet, court order, notice, agreement, ID…), field extraction (case/CNR/FIR numbers, sections, amounts in ₹ lakh/crore, dates, next date of hearing, courts, police stations; the model adds parties, deadlines and action items when available), summary, Aadhaar masking, memory indexing. A detected next date on a court order suggests a hearing to the lawyer.

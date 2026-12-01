@@ -67,6 +67,9 @@ Legal AI fixes both sides:
 - **Smart documents**: OCR for scans in English, Tamil and Hindi; document type, case and CNR numbers, sections, amounts, courts, police stations and next hearing dates extracted; Aadhaar numbers masked. A next date found on a court order is suggested as a hearing.
 - **Calendar**: agenda and month views of hearings, appointments, meetings, deadlines and busy blocks. Two-way Google Calendar sync, plus a private subscription link for Google, Apple or Outlook calendars.
 - **Calls log**: every call with clients, including calls your assistant handled, with summaries.
+- **Drafting**: legal notices, agreements, bail applications, consumer complaints and affidavits from Indian templates, your own precedents or plain instructions. Names, dates, amounts and sections are filled from the case; anything missing is left as a highlighted blank. Edit with versions, rewrite a selected clause, draft in Indian languages, share with the client for approval and export to Word.
+- **Review**: check agreements clause by clause against your playbook (with suggested wording you can apply to a draft), pull the same details from many documents into one table, compare two versions with a redline, translate side by side, and build a case chronology - every point linked to the exact text it came from.
+- **Research**: ask legal questions and get answers drawn only from Indian-law guides, the IPC/CrPC → BNS/BNSS map and your own matters, with each statement cited to its source.
 - **Client portal included**: clients see their stages, hearings and to-dos, so they call you less and trust you more.
 
 ### The AI assistant
@@ -74,7 +77,7 @@ Legal AI fixes both sides:
 Every lawyer gets a personal assistant that works exactly the way they configure it.
 
 **Inbound: when you're busy, in court or offline**
-- Answers client **chats** and **voice calls** in the client's language (English, Tamil, Hindi and more).
+- Answers client **chats** and **voice calls** in the client's language (English, Tamil, Hindi and more). On calls the client just talks, like a phone call: live captions while they speak, spoken replies that start right away, and they can interrupt at any time.
 - Shares the next hearing, case stage and pending documents, straight from your records, never guessed.
 - **Books appointments** into your free slots, respecting office hours, buffers and notice periods.
 - Answers general questions about Indian law, grounded on the legal guides.
