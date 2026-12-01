@@ -6,7 +6,10 @@ const problems = []
 const ok = (m) => console.log('ok   ', m)
 const fail = (m) => { problems.push(m); console.log('FAIL ', m) }
 
-const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required'] })
+// SPOKEN=/path/question.wav makes the fake microphone say that recording (16 kHz WAV, leading silence
+// so the greeting finishes first), to test live speech on the assistant call end to end.
+const micArgs = process.env.SPOKEN ? [`--use-file-for-fake-audio-capture=${process.env.SPOKEN}`] : []
+const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required', ...micArgs] })
 async function session(email) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 820 }, permissions: ['microphone'] })
   const page = await ctx.newPage()
@@ -52,15 +55,47 @@ try {
   await client.reload(); await client.waitForSelector('.thread-head')
   await client.click('button[aria-label="Call"]')
   await client.waitForSelector('.call-overlay .who', { timeout: 15000 })
-  await client.waitForSelector('.call-transcript .line', { timeout: 90000 }).then(() => ok('assistant greeted the caller')).catch(() => fail('assistant did not greet'))
-  console.log('      ', (await client.textContent('.call-transcript .line')).slice(0, 140))
+  // Captions are a single line that follows the speaker; collect everything it shows.
+  await client.evaluate(() => {
+    window.__captions = []
+    setInterval(() => {
+      const el = document.querySelector('.call-caption')
+      if (!el) return
+      const t = el.textContent.trim()
+      const who = el.classList.contains('me') ? 'me' : el.classList.contains('bot') ? 'bot' : 'notice'
+      const last = window.__captions.at(-1)
+      const h = el.querySelector('.call-caption-text')?.getBoundingClientRect().height || 0
+      if (t && (!last || last.t !== t)) window.__captions.push({ who, t, h })
+    }, 100)
+  })
+  const captions = () => client.evaluate(() => window.__captions)
+  await client.waitForFunction(() => window.__captions.some((c) => c.who === 'bot'), null, { timeout: 90000 })
+    .then(() => ok('assistant greeted the caller')).catch(() => fail('assistant did not greet'))
+  console.log('      ', ((await captions()).filter((c) => c.who === 'bot').at(-1)?.t || '').slice(0, 140))
+  const oneLine = await client.evaluate(() => document.querySelectorAll('.call-caption').length === 1 && !document.querySelector('.call-transcript'))
+  oneLine ? ok('call shows a single live caption line') : fail('call shows more than one caption line')
+  if (process.env.SPOKEN) { // the fake microphone asks a recorded question
+    await client.waitForFunction(() => window.__captions.some((c) => c.who === 'me' && c.t.length > 3), null, { timeout: 90000 })
+      .then(() => ok('spoken question captioned live')).catch(() => fail('spoken question not captioned'))
+    const heard = (await captions()).filter((c) => c.who === 'me').at(-1)?.t || ''
+    console.log('       heard:', heard.slice(0, 140))
+    const before = (await captions()).length
+    await client.waitForFunction((n) => window.__captions.slice(n).some((c) => c.who === 'bot'), before, { timeout: 120000 })
+      .then(() => ok('assistant answered the spoken question')).catch(() => fail('no answer to the spoken question'))
+  }
   await client.click('button[aria-label="Type instead"]')
   await client.waitForSelector('.call-overlay input', { timeout: 60000 })
+  const typedAt = (await captions()).length
   await client.fill('.call-overlay input', 'When is my next hearing?'); await client.keyboard.press('Enter')
-  await client.waitForFunction(() => document.querySelectorAll('.call-transcript .line').length >= 3, null, { timeout: 120000 })
+  await client.waitForFunction((n) => window.__captions.slice(n).some((c) => c.who === 'bot'), typedAt, { timeout: 120000 })
     .then(() => ok('assistant answered on the call')).catch(() => fail('no assistant answer on call'))
-  const lines = await client.$$eval('.call-transcript .line', (els) => els.map((e) => e.textContent))
-  console.log('      ', lines.at(-1).slice(0, 160))
+  await client.waitForTimeout(1500)
+  const all = await captions()
+  console.log('      ', (all.filter((c) => c.who === 'bot').at(-1)?.t || '').slice(0, 160))
+  const banned = all.find((c) => /your turn|just talk|listening|thinking|speaking/i.test(c.t))
+  banned ? fail(`turn prompt shown: "${banned.t}"`) : ok('no turn prompts in the caption')
+  const wrapped = all.find((c) => c.h > 48) // one line of caption text plus padding
+  wrapped ? fail(`caption wrapped onto more lines (${Math.round(wrapped.h)}px): ${wrapped.t.slice(0, 60)}`) : ok('captions stay within one line')
   await client.click('button[aria-label="End call"]')
   await lawyer.goto(`${BASE}/lawyer/calls`); await lawyer.waitForTimeout(1500)
   ;(await lawyer.textContent('.page')).includes('Answered by your assistant') ? ok('lawyer sees assistant-handled call') : fail('call log missing')

@@ -27,7 +27,7 @@ async function signIn(page, email) {
   await page.waitForURL(/\/(lawyer|client)/, { timeout: 15000 })
 }
 
-const browser = await chromium.launch()
+const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] })
 try {
   // guest
   const ctx = await browser.newContext({ viewport: { width: 1360, height: 860 } })
@@ -43,10 +43,10 @@ try {
   await ctx.close()
 
   // lawyer
-  const lc = await browser.newContext({ viewport: { width: 1360, height: 860 } })
+  const lc = await browser.newContext({ viewport: { width: 1360, height: 860 }, permissions: ['microphone'] })
   const l = await lc.newPage(); await watch(l, 'lawyer')
   await signIn(l, 'karthik.subramanian@demo.legalai.in')
-  for (const [path, name] of [['/lawyer', 'home'], ['/lawyer/requests', 'requests'], ['/lawyer/clients', 'clients'], ['/lawyer/cases', 'cases'], ['/lawyer/calendar', 'calendar'], ['/lawyer/messages', 'messages'], ['/lawyer/calls', 'calls'], ['/lawyer/documents', 'documents'], ['/lawyer/assistant', 'assistant'], ['/lawyer/assistant?tab=reminders', 'assistant-reminders'], ['/lawyer/assistant?tab=activity', 'assistant-activity'], ['/lawyer/guides', 'guides'], ['/lawyer/profile', 'profile']]) {
+  for (const [path, name] of [['/lawyer', 'home'], ['/lawyer/requests', 'requests'], ['/lawyer/clients', 'clients'], ['/lawyer/cases', 'cases'], ['/lawyer/calendar', 'calendar'], ['/lawyer/messages', 'messages'], ['/lawyer/calls', 'calls'], ['/lawyer/documents', 'documents'], ['/lawyer/assistant', 'assistant'], ['/lawyer/assistant?tab=reminders', 'assistant-reminders'], ['/lawyer/assistant?tab=activity', 'assistant-activity'], ['/lawyer/guides', 'guides'], ['/lawyer/profile', 'profile'], ['/lawyer/drafts', 'drafts'], ['/lawyer/drafts/new', 'drafts-new'], ['/lawyer/review', 'review'], ['/lawyer/research', 'research']]) {
     await l.goto(BASE + path, { waitUntil: 'networkidle' }); await shot(l, `lawyer-${name}`)
   }
   await l.goto(`${BASE}/lawyer/cases`, { waitUntil: 'networkidle' }); await l.click('.card-link >> nth=0'); await l.waitForURL(/cases\/[0-9a-f-]{36}/); await shot(l, 'lawyer-case')
@@ -57,6 +57,18 @@ try {
   await l.goto(`${BASE}/lawyer`, { waitUntil: 'networkidle' })
   await l.click('.ai-fab'); await l.click('.ai-suggest button >> nth=0')
   await l.waitForSelector('.ai-msg.bot .prose', { timeout: 120000 }); await l.waitForTimeout(4000); await shot(l, 'lawyer-aibar')
+  // AI bar dictation: the mic button toggles - press to talk, press again to stop
+  const mic = l.locator('.ai-panel .composer button[aria-label="Speak"]')
+  if (await mic.count()) {
+    await mic.click(); await l.waitForTimeout(1500)
+    const stopBtn = l.locator('.ai-panel .composer button[aria-label="Stop recording"]')
+    if (!(await stopBtn.count())) problems.push('[lawyer] dictation did not start')
+    else {
+      await stopBtn.click()
+      await l.waitForFunction(() => !document.querySelector('.ai-panel button[aria-label="Stop recording"]'), null, { timeout: 3000 })
+        .catch(() => problems.push('[lawyer] dictation could not be stopped from the mic button'))
+    }
+  }
   // dark mode
   await l.click('button[aria-label="Toggle dark mode"]'); await l.goto(`${BASE}/lawyer`, { waitUntil: 'networkidle' }); await shot(l, 'lawyer-home-dark')
   await l.click('button[aria-label="Toggle dark mode"]')

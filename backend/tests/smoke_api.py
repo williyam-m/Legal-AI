@@ -197,8 +197,11 @@ async def main() -> None:
         r = await http.post(f"/api/calls/{call_id}/assistant/turn", headers=client_h, data={"text": "What documents do you need from me?"})
         check(r.status_code == 200 and r.json()["reply"], "assistant call turn", r.text[:200])
         print("      call reply:", r.json()["reply"][:160])
+        await live_call(client_h["Authorization"].split()[1], call_id)
         r = await http.post(f"/api/calls/{call_id}/end", headers=client_h, json={})
         check(r.json()["status"] == "ended", "end call")
+
+        await legal_work(http, lawyer_h, client_h, case_id, doc_id if status["status"] == "ready" else None)
 
         # --- dashboards & assistant settings
         r = await http.get("/api/dashboard", headers=lawyer_h)
@@ -224,6 +227,136 @@ async def main() -> None:
         check(r.status_code == 200, "speech to text", r.text[:200])
         print("      heard:", r.json()["text"])
     print(f"\nALL {ok_count} CHECKS PASSED")
+
+
+async def live_call(token: str, call_id: str) -> None:
+    """Live voice over the call WebSocket: greeting, a typed line, and a spoken (PCM) turn."""
+    try:
+        import websockets
+    except ImportError:
+        print("      (websockets not installed - live call check skipped)")
+        return
+    import math
+    import struct
+
+    url = BASE.replace("http", "ws", 1) + f"/api/calls/{call_id}/live"
+
+    async def until(ws, kind: str, limit: int = 200) -> dict:
+        for _ in range(limit):
+            msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=120))
+            if msg["type"] == kind:
+                return msg
+            if msg["type"] in ("error", "ended") and kind not in ("error", "ended"):
+                print("      live:", msg)
+        raise AssertionError(kind)
+
+    async with websockets.connect(url) as ws:
+        await ws.send(json.dumps({"type": "auth", "token": token}))
+        ready = await until(ws, "ready")
+        check(ready.get("sample_rate") == 16000, "live call connected")
+        await ws.send(json.dumps({"type": "start"}))
+        check(bool((await until(ws, "reply"))["text"]), "live call greeting")
+        await until(ws, "status")
+        await ws.send(json.dumps({"type": "text", "text": "When is my next hearing?"}))
+        reply = await until(ws, "reply")
+        check(bool(reply["text"]), "live call typed turn")
+        print("      live reply:", reply["text"][:140])
+        # Speech: 1.5 s of a voiced tone then silence - exercises utterance detection and transcription.
+        tone = b"".join(struct.pack("<h", int(9000 * math.sin(2 * math.pi * 180 * i / 16000))) for i in range(24000))
+        silence = b"\x00\x00" * 16000
+        for chunk in (silence[:8000], tone, silence):
+            for i in range(0, len(chunk), 3200):
+                await ws.send(chunk[i:i + 3200])
+                await asyncio.sleep(0.05)
+        speech = await until(ws, "speech")
+        check(speech["on"] is True, "live call heard speech")
+        final = await until(ws, "final")
+        check("text" in final, "live call transcribed", final)
+
+
+async def legal_work(http: httpx.AsyncClient, lawyer_h: dict, client_h: dict, case_id: str, doc_id: str | None) -> None:
+    """Drafting, review, comparison, translation, chronology and research."""
+
+    async def wait(path: str, done: tuple[str, ...]) -> dict:
+        data: dict = {}
+        for _ in range(90):
+            data = (await http.get(path, headers=lawyer_h)).json()
+            if data.get("status") in done:
+                return data
+            await asyncio.sleep(2)
+        return data
+
+    r = await http.get("/api/drafting/templates", headers=lawyer_h)
+    check(r.status_code == 200 and len(r.json()["builtin"]) >= 5, "drafting templates")
+    r = await http.post("/api/drafts/prepare", headers=lawyer_h, json={"template_key": "money_demand_notice", "case_id": case_id})
+    check(r.status_code == 200 and r.json()["questions"], "draft prepare", r.text[:300])
+    prep = r.json()
+    print(f"      draft facts found: {prep['found']} of {len(prep['questions'])}")
+    answers = {q["key"]: q["value"] for q in prep["questions"] if q["value"]}
+    r = await http.post("/api/drafts", headers=lawyer_h, json={
+        "template_key": "money_demand_notice", "case_id": case_id, "answers": answers,
+        "instructions": "Demand payment within 15 days.", "language": "en",
+    })
+    check(r.status_code == 201, "draft queued", r.text[:300])
+    draft_id = r.json()["id"]
+    draft = await wait(f"/api/drafts/{draft_id}", ("draft", "failed"))
+    check(draft["status"] == "draft" and len(draft["body"]) > 200, "draft written", draft.get("error"))
+    r = await http.patch(f"/api/drafts/{draft_id}", headers=lawyer_h,
+                         json={"body": draft["body"].replace("fifteen", "thirty", 1) + "\n\nAdditional paragraph.", "note": "Edited"})
+    check(r.status_code == 200 and r.json()["version"] == 2, "draft new version")
+    r = await http.get(f"/api/drafts/{draft_id}/export", headers=lawyer_h)
+    check(r.status_code == 200 and r.content[:2] == b"PK", "draft Word export")
+    r = await http.post(f"/api/drafts/{draft_id}/share", headers=lawyer_h, json={"message": "Please check."})
+    check(r.status_code == 200 and r.json()["status"] == "client_review", "draft shared with client", r.text[:300])
+    r = await http.get(f"/api/drafts/{draft_id}", headers=client_h)
+    check(r.status_code == 200 and "versions" not in r.json(), "client reads shared draft")
+    r = await http.post(f"/api/drafts/{draft_id}/respond", headers=client_h, json={"decision": "approve"})
+    check(r.status_code == 200 and r.json()["status"] == "approved", "client approves draft", r.text[:300])
+
+    versions = (await http.get(f"/api/drafts/{draft_id}", headers=lawyer_h)).json()["versions"]
+    r = await http.post("/api/analyses", headers=lawyer_h, json={
+        "kind": "compare", "sources": [{"type": "version", "id": versions[-1]["id"]}, {"type": "draft", "id": draft_id}]})
+    check(r.status_code == 201, "comparison queued", r.text[:300])
+    comp = await wait(f"/api/analyses/{r.json()['id']}", ("ready", "failed"))
+    check(comp["status"] == "ready" and comp["result"]["summary"]["total"] >= 1, "versions compared", comp.get("error"))
+
+    r = await http.post("/api/analyses", headers=lawyer_h, json={
+        "kind": "review", "playbook_key": "commercial_india", "sources": [{"type": "text", "name": "Services agreement", "text": (
+            "1. Services. The Vendor shall provide software maintenance services.\n"
+            "2. Fees. The Client shall pay within 90 days of invoice; late interest at 24% per annum.\n"
+            "3. Liability. The Vendor's liability is unlimited, including for indirect losses.\n"
+            "4. Governing law. This agreement is governed by the laws of India; courts at Chennai have jurisdiction.")}]})
+    check(r.status_code == 201, "playbook review queued", r.text[:300])
+    rev = await wait(f"/api/analyses/{r.json()['id']}", ("ready", "failed"))
+    check(rev["status"] == "ready" and rev["result"]["findings"], "playbook review", rev.get("error"))
+    print("      review:", rev["result"]["summary"])
+
+    r = await http.post("/api/analyses", headers=lawyer_h, json={"kind": "chronology", "case_id": case_id})
+    check(r.status_code == 201, "chronology queued", r.text[:300])
+    chrono = await wait(f"/api/analyses/{r.json()['id']}", ("ready", "failed"))
+    check(chrono["status"] == "ready", "chronology built", chrono.get("error"))
+    print("      chronology events:", chrono["result"]["summary"]["events"])
+
+    if doc_id:
+        r = await http.post("/api/analyses", headers=lawyer_h, json={
+            "kind": "table", "preset": "litigation", "sources": [{"type": "document", "id": doc_id}]})
+        check(r.status_code == 201, "table review queued", r.text[:300])
+        table = await wait(f"/api/analyses/{r.json()['id']}", ("ready", "failed"))
+        check(table["status"] in ("ready", "failed"), "table review finished", table.get("error"))
+
+    answer, sources = "", []
+    async with http.stream("POST", "/api/research/ask", headers=lawyer_h,
+                           json={"question": "What is the limitation for a cheque bounce complaint?", "scope": "law"}) as resp:
+        check(resp.status_code == 200, "research stream")
+        async for line in resp.aiter_lines():
+            if line:
+                ev = json.loads(line)
+                if ev["type"] == "sources":
+                    sources = ev["sources"]
+                elif ev["type"] == "delta":
+                    answer += ev["text"]
+    check(len(answer) > 20, "research answered", answer[:200])
+    print(f"      research: {len(sources)} sources · {answer[:160]!r}")
 
 
 if __name__ == "__main__":
