@@ -439,8 +439,8 @@ function LiveAssistantCall({ call, elapsed, onEnd, onFallback }) {
   const active = mode === 'hearing' ? Math.max(level, 0.35) : mode === 'listening' ? level : mode === 'speaking' ? 0.5 : 0.05
   const bars = Array.from({ length: 9 }, (_, i) => 6 + Math.round(active * 22 * (0.6 + Math.abs(Math.sin(i * 1.7 + elapsed)) * 0.4)))
   // Only exceptional states get words; normal turn-taking is shown by the caption and the level bars.
-  const notice = mode === 'ended' ? 'Call ended' : mode === 'reconnecting' ? 'Reconnecting…' : mode === 'starting' ? 'Connecting…'
-    : muted ? "You're muted" : ''
+  // Muting is shown by the mute button alone, so the caption keeps following the conversation.
+  const notice = mode === 'ended' ? 'Call ended' : mode === 'reconnecting' ? 'Reconnecting…' : mode === 'starting' ? 'Connecting…' : ''
 
   return (
     <div className="call-overlay" role="dialog" aria-label="Call with assistant">
@@ -450,7 +450,7 @@ function LiveAssistantCall({ call, elapsed, onEnd, onFallback }) {
         <div className="state mt-4">{call.direction === 'assistant_outbound' ? 'Calling on behalf of' : 'Answering for'} {call.other?.name} · {duration(elapsed)}</div>
       </div>
       <div className="level" aria-hidden="true">{bars.map((h, i) => <span key={i} style={{ height: h }} />)}</div>
-      {notice ? <div className="call-caption notice" aria-live="polite"><span className="call-caption-text">{notice}</span></div> : <CallCaption caption={caption} />}
+      {notice ? <div className="call-caption status" aria-live="polite"><span className="call-caption-text">{notice}</span></div> : <CallCaption caption={caption} />}
       {typing && mode !== 'ended' && (
         <form className="row" style={{ width: 'min(560px, 100%)' }} onSubmit={submit}>
           <input className="input" value={text} onChange={(e) => setText(e.target.value)} placeholder="Type what you want to say" autoFocus
@@ -561,7 +561,7 @@ function TurnAssistantCall({ call, elapsed, onEnd }) {
         <div className="state mt-4">{call.direction === 'assistant_outbound' ? 'Calling on behalf of' : 'Answering for'} {call.other?.name} · {duration(elapsed)}</div>
       </div>
       <div className="level" aria-hidden="true">{bars.map((h, i) => <span key={i} style={{ height: h }} />)}</div>
-      {notice ? <div className="call-caption notice"><span className="call-caption-text">{notice}</span></div> : <CallCaption caption={caption} />}
+      {notice ? <div className="call-caption status" aria-live="polite"><span className="call-caption-text">{notice}</span></div> : <CallCaption caption={caption} />}
       {typing && mode === 'listening' && (
         <form className="row" style={{ width: 'min(560px, 100%)' }} onSubmit={(e) => { e.preventDefault(); if (text.trim()) { send({ words: text.trim() }); setText('') } }}>
           <input className="input" value={text} onChange={(e) => setText(e.target.value)} placeholder="Type what you want to say" autoFocus
