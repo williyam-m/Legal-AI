@@ -172,7 +172,7 @@ export function CallProvider({ children }) {
     const c = callRef.current
     if (!c) return
     cleanup()
-    await api(`/calls/${c.id}/end`, { method: 'POST', body: {} }).catch(() => {})
+    await api(`/calls/${c.id}/end`, { method: 'POST', body: {}, keepalive: true }).catch(() => {})
   }
 
   const toAssistant = async () => {
@@ -223,6 +223,16 @@ export function CallProvider({ children }) {
       await p.handle(data)
     } catch (e) { console.error(e) }
   })
+
+  // Closing or reloading the tab mid-call hangs up, so neither side is left "on a call".
+  useEffect(() => {
+    const onHide = (e) => {
+      const c = callRef.current
+      if (c && !e.persisted) api(`/calls/${c.id}/end`, { method: 'POST', body: {}, keepalive: true }).catch(() => {})
+    }
+    window.addEventListener('pagehide', onHide)
+    return () => window.removeEventListener('pagehide', onHide)
+  }, [])
 
   useRingtone(!!incoming, 'ring')
   useRingtone(phase === 'calling', 'back')

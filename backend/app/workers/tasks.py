@@ -74,6 +74,22 @@ async def stale_calls(ctx: dict[str, Any]) -> None:
         for call in rows:
             await finish(db, call, "ended" if call.status == "active" else "missed", "timeout")
 
+    # A person-to-person call needs both browsers open. If either side has gone offline (tab closed
+    # without the hang-up getting through), close the call so neither party is left "busy".
+    from app.core.realtime import is_online
+
+    async with session_scope() as db:
+        rows = (await db.scalars(
+            select(Call).where(
+                Call.status.in_(("ringing", "active")), Call.handled_by == "human",
+                Call.created_at < now_utc() - timedelta(minutes=1),
+            ).with_for_update(skip_locked=True).limit(50)
+        )).all()
+        for call in rows:
+            if await is_online(call.lawyer_id) and await is_online(call.client_id):
+                continue
+            await finish(db, call, "ended" if call.status == "active" else "missed", "disconnected")
+
 
 # ---------------------------------------------------------------- chat / voice
 async def transcribe_voice_message(ctx: dict[str, Any], message_id: str) -> None:

@@ -10,6 +10,7 @@ import logging
 import uuid
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from starlette.websockets import WebSocketState
 from sqlalchemy import or_, select, update
 
 from app.core.database import SessionLocal
@@ -101,6 +102,11 @@ async def websocket(ws: WebSocket) -> None:
                 await relay_typing(user_id, msg)
     except WebSocketDisconnect:
         pass
+    except RuntimeError:
+        # The writer task found the socket gone first and Starlette marked it closed, so the next
+        # receive raises RuntimeError rather than WebSocketDisconnect. That is a normal disconnect.
+        if ws.application_state == WebSocketState.CONNECTED and ws.client_state == WebSocketState.CONNECTED:
+            log.exception("websocket error")
     except Exception:
         log.exception("websocket error")
     finally:

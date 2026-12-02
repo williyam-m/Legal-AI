@@ -59,7 +59,7 @@ async function toError(res) {
  * api('/cases', { method, body, form, query, raw })
  * - body: JSON payload; form: FormData; raw: return the Response (for streams / files)
  */
-export async function api(path, { method = 'GET', body, form, query, signal, raw = false } = {}) {
+export async function api(path, { method = 'GET', body, form, query, signal, keepalive = false, raw = false } = {}) {
   const url = buildUrl(path, query)
   const send = () => {
     const headers = {}
@@ -70,7 +70,8 @@ export async function api(path, { method = 'GET', body, form, query, signal, raw
       headers['Content-Type'] = 'application/json'
       payload = JSON.stringify(body)
     }
-    return fetch(url, { method, headers, body: payload, credentials: 'include', signal })
+    // keepalive lets a request (e.g. hanging up) finish even while the page is closing.
+    return fetch(url, { method, headers, body: payload, credentials: 'include', signal, keepalive })
   }
   let res
   try {
