@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Mic, Square, Volume2, VolumeX } from 'lucide-react'
-import { speak, stopSpeaking, transcribe, useRecorder, voiceSupported } from '../lib/voice'
+import { SPEECH_EVENT, speak, speakingOwner, stopSpeaking, transcribe, useRecorder, voiceSupported } from '../lib/voice'
 import { useToast } from './ui'
 
 /**
@@ -64,24 +64,29 @@ export function DictateButton({ onText, language, size = 'btn-sm', label = 'Spea
   )
 }
 
-/** Speaker button: reads text aloud. */
+/** Speaker button: press to read aloud, press again (or Escape) to stop. */
 export function ListenButton({ text, language, size = 'btn-sm' }) {
-  const [playing, setPlaying] = useState(false)
+  const id = useId()
+  const [playing, setPlaying] = useState(() => speakingOwner() === id)
   useEffect(() => {
-    const off = () => setPlaying(false)
-    window.addEventListener('legalai:speech-stop', off)
-    return () => window.removeEventListener('legalai:speech-stop', off)
-  }, [])
+    const onChange = (e) => setPlaying(e.detail?.owner === id)
+    window.addEventListener(SPEECH_EVENT, onChange)
+    return () => {
+      window.removeEventListener(SPEECH_EVENT, onChange)
+      if (speakingOwner() === id) stopSpeaking() // don't keep talking after the text is gone
+    }
+  }, [id])
+  useEffect(() => {
+    if (!playing) return undefined
+    const onKey = (e) => { if (e.key === 'Escape' && speakingOwner() === id) stopSpeaking() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [playing, id])
   if (!text) return null
   return (
     <button type="button" className={`btn btn-ghost btn-icon ${size}`} aria-label={playing ? 'Stop reading' : 'Read aloud'}
-      title={playing ? 'Stop' : 'Read aloud'}
-      onClick={async () => {
-        if (playing) { stopSpeaking(); setPlaying(false); return }
-        setPlaying(true)
-        await speak(text, language)
-        setPlaying(false)
-      }}>
+      title={playing ? 'Stop' : 'Read aloud'} aria-pressed={playing}
+      onClick={() => { if (speakingOwner() === id) stopSpeaking(); else speak(text, language, id) }}>
       {playing ? <VolumeX /> : <Volume2 />}
     </button>
   )

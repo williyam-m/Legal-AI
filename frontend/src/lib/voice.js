@@ -147,39 +147,73 @@ export async function transcribe(blob, language) {
 }
 
 /* ---------------------------------------------------------------- read aloud */
-let current = null
+// One thing reads aloud at a time. `owner` identifies who started it, so each speaker button knows
+// whether it is the one playing - from the moment it is pressed, including while the audio downloads.
+export const SPEECH_EVENT = 'legalai:speech'
+let reading = null   // { owner, abort, audio, synth, done }
+let callAudio = null // call assistant playback (playBase64)
+
+const announce = () => window.dispatchEvent(new CustomEvent(SPEECH_EVENT, { detail: { owner: reading?.owner ?? null } }))
+
+/** Who is reading aloud right now (null when nothing is). */
+export const speakingOwner = () => reading?.owner ?? null
+
+/** Stop any read-aloud: cancels the download, the server voice and the browser voice. */
 export function stopSpeaking() {
-  if (current) { current.pause(); current.src = ''; current = null }
-  window.dispatchEvent(new Event('legalai:speech-stop'))
+  const r = reading
+  reading = null
+  if (r) {
+    r.abort.abort()
+    if (r.audio) { r.audio.pause(); r.audio.removeAttribute('src') }
+    if (r.synth && 'speechSynthesis' in window) window.speechSynthesis.cancel()
+    r.done?.()
+  }
+  if (callAudio) { const a = callAudio; callAudio = null; a.pause(); a.removeAttribute('src') }
+  announce()
 }
 
 /** Speak text with the server voice (Indian languages); falls back to the browser voice. */
-export async function speak(text, language) {
+export async function speak(text, language, owner = 'default') {
   stopSpeaking()
+  const me = { owner, abort: new AbortController(), audio: null, synth: false, done: null }
+  reading = me
+  announce()
+  const stopped = () => reading !== me
   try {
-    const res = await api('/voice/speak', { method: 'POST', body: { text, language }, raw: true })
-    const url = URL.createObjectURL(await res.blob())
-    const audio = new Audio(url)
-    current = audio
-    await new Promise((resolve) => {
-      audio.onended = resolve
-      audio.onerror = resolve
-      audio.onpause = resolve
-      audio.play().catch(resolve)
-    })
-    URL.revokeObjectURL(url)
-  } catch {
-    if ('speechSynthesis' in window) {
+    try {
+      const res = await api('/voice/speak', { method: 'POST', body: { text, language }, raw: true, signal: me.abort.signal })
+      const blob = await res.blob()
+      if (stopped()) return
+      const url = URL.createObjectURL(blob)
+      try {
+        const audio = new Audio(url)
+        me.audio = audio
+        await new Promise((resolve) => {
+          me.done = resolve
+          audio.onended = resolve
+          audio.onerror = resolve
+          audio.onpause = resolve
+          audio.play().catch(resolve)
+        })
+      } finally {
+        URL.revokeObjectURL(url)
+      }
+    } catch (e) {
+      // Stopped while downloading: don't fall back to the browser voice.
+      if (stopped() || e?.name === 'AbortError' || !('speechSynthesis' in window)) return
+      me.synth = true
       await new Promise((resolve) => {
+        me.done = resolve
         const u = new SpeechSynthesisUtterance(text)
         u.lang = language === 'ta' ? 'ta-IN' : language === 'hi' ? 'hi-IN' : 'en-IN'
         u.onend = resolve
         u.onerror = resolve
+        window.speechSynthesis.cancel()
         window.speechSynthesis.speak(u)
       })
     }
   } finally {
-    current = null
+    if (reading === me) { reading = null; announce() }
   }
 }
 
@@ -190,9 +224,11 @@ export function playBase64(b64, onProgress) {
     stopSpeaking()
     const audio = new Audio(`data:audio/wav;base64,${b64}`)
     if (onProgress) audio.ontimeupdate = () => { if (audio.duration > 0) onProgress(Math.min(1, audio.currentTime / audio.duration)) }
-    current = audio
-    audio.onended = () => { current = null; resolve() }
-    audio.onerror = () => { current = null; resolve() }
-    audio.play().catch(() => resolve())
+    callAudio = audio
+    const done = () => { if (callAudio === audio) callAudio = null; resolve() }
+    audio.onended = done
+    audio.onerror = done
+    audio.onpause = done
+    audio.play().catch(done)
   })
 }
