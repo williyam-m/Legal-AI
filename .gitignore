@@ -25,3 +25,6 @@ e2e/.auth/
 .data/
 *.log
 .DS_Store
+
+# ai instructions
+.zcode/
