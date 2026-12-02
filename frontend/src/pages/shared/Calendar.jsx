@@ -223,10 +223,10 @@ export default function CalendarPage() {
                   return (
                     <div key={e.id} className={`agenda-ev ${e.kind}`} onClick={() => setSelected(e)} role="button" tabIndex={0} onKeyDown={(x) => { if (x.key === 'Enter') setSelected(e) }}>
                       <span className="bar" />
-                      <div style={{ width: 84 }} className="small"><b>{e.all_day ? 'All day' : fmtTime(e.starts_at)}</b><div className="muted tiny">{!e.all_day && fmtTime(e.ends_at)}</div></div>
-                      <div className="grow">
-                        <div className="row gap-4"><Icon size={14} /><b className="ellipsis">{e.title}</b>{e.status === 'tentative' && <span className="badge">Awaiting confirmation</span>}</div>
-                        <div className="small muted ellipsis">{[e.with_name, e.location, e.case_title].filter(Boolean).join(' · ')}</div>
+                      <div className="when small"><b>{e.all_day ? 'All day' : fmtTime(e.starts_at)}</b><div className="muted tiny">{!e.all_day && fmtTime(e.ends_at)}</div></div>
+                      <div className="what">
+                        <div className="title"><Icon size={14} /><b>{e.title}</b>{e.status === 'tentative' && <span className="badge">Awaiting confirmation</span>}</div>
+                        <div className="small muted meta">{[e.with_name, e.location, e.case_title].filter(Boolean).join(' · ')}</div>
                       </div>
                     </div>
                   )

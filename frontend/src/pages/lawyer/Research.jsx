@@ -114,7 +114,7 @@ export default function ResearchPage() {
           {thread.length === 0 ? (
             <div className="card card-pad col gap-12">
               <Empty icon={BookOpenCheck} title="What do you want to know?">Questions about Indian law, procedure and the new criminal laws - or about your own matters.</Empty>
-              <div className="col gap-8">{EXAMPLES.map((e) => <button key={e} className="btn btn-ghost" style={{ justifyContent: 'flex-start', height: 'auto', padding: '8px 12px', textAlign: 'left' }} onClick={() => ask(e)}><Search size={14} />{e}</button>)}</div>
+              <div className="col gap-8">{EXAMPLES.map((e) => <button key={e} className="btn btn-ghost btn-wrap" onClick={() => ask(e)}><Search size={14} />{e}</button>)}</div>
             </div>
           ) : (
             <div className="research-thread">

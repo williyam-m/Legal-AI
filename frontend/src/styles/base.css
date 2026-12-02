@@ -66,12 +66,13 @@ body {
   font: 14px/1.55 var(--font);
   font-feature-settings: 'cv11', 'ss01';
   -webkit-font-smoothing: antialiased;
+  overflow-wrap: break-word; /* very long words (case numbers, emails, links) wrap instead of overflowing */
   transition: background 0.2s, color 0.2s;
 }
 img, svg, video { display: block; max-width: 100%; }
 button, input, select, textarea { font: inherit; color: inherit; }
 a { color: inherit; text-decoration: none; }
-h1, h2, h3, h4 { margin: 0; line-height: 1.2; letter-spacing: -0.02em; font-weight: 600; }
+h1, h2, h3, h4 { margin: 0; line-height: 1.2; letter-spacing: -0.02em; font-weight: 600; overflow-wrap: anywhere; }
 p { margin: 0; }
 ::selection { background: var(--fg); color: var(--bg); }
 :focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; border-radius: 4px; }
@@ -88,6 +89,8 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 .clamp-2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .clamp-3 { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* Inline elements ignore overflow, so a long name in <b class="ellipsis"> would push the layout wide. */
+:is(b, strong, span, a, em, small, i, label).ellipsis { display: inline-block; max-width: 100%; vertical-align: bottom; }
 .prewrap { white-space: pre-wrap; word-break: break-word; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
@@ -98,14 +101,18 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 .between { justify-content: space-between; }
 .wrap { flex-wrap: wrap; }
 .grow { flex: 1; min-width: 0; }
+/* Text in a flex row that may hold one very long word (names, emails, case numbers): let it shrink and break. */
+.grow-text { min-width: 0; overflow-wrap: anywhere; }
 .gap-4 { gap: 4px; } .gap-12 { gap: 12px; } .gap-16 { gap: 16px; } .gap-24 { gap: 24px; }
 .mt-4 { margin-top: 4px; } .mt-8 { margin-top: 8px; } .mt-12 { margin-top: 12px; } .mt-16 { margin-top: 16px; } .mt-24 { margin-top: 24px; } .mt-32 { margin-top: 32px; }
 .mb-8 { margin-bottom: 8px; } .mb-16 { margin-bottom: 16px; }
 .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+/* Grid and flex children may shrink below their content, so long text wraps or truncates instead of widening the page. */
+.grid-2 > *, .grid-3 > *, .grid-4 > * { min-width: 0; }
 @media (max-width: 900px) { .grid-3, .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 640px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .grid-2, .grid-3 { grid-template-columns: minmax(0, 1fr); } .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* buttons */
 .btn {
@@ -130,6 +137,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 .btn-icon { width: 36px; padding: 0; }
 .btn-icon.btn-sm { width: 30px; }
 .btn-block { width: 100%; }
+.btn-wrap { white-space: normal; height: auto; min-height: 36px; padding: 8px 12px; justify-content: flex-start; text-align: left; max-width: 100%; }
 .btn-round { border-radius: 999px; }
 .link { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-2); cursor: pointer; }
 .link:hover { text-decoration-color: var(--fg); }

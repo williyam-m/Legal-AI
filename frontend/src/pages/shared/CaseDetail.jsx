@@ -220,7 +220,7 @@ function Tasks({ c, isLawyer, onChanged }) {
             {t.status === 'done' ? <CheckCircle2 /> : <Circle />}
           </button>
           <div className="grow">
-            <div className="row gap-4"><b style={{ textDecoration: t.status === 'done' ? 'line-through' : 'none', opacity: t.status === 'done' ? 0.6 : 1 }}>{t.title}</b>
+            <div className="row wrap gap-4"><b className="grow-text" style={{ textDecoration: t.status === 'done' ? 'line-through' : 'none', opacity: t.status === 'done' ? 0.6 : 1 }}>{t.title}</b>
               {t.priority === 'high' && <span className="badge">High</span>}
               {t.created_by_assistant && <span className="badge"><Bot />Assistant</span>}
             </div>

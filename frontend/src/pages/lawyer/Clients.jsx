@@ -103,10 +103,10 @@ export function ClientDetail() {
     <div className="page">
       <Link to="/lawyer/clients" className="btn btn-ghost btn-sm mb-16"><ArrowLeft />All clients</Link>
       <div className="page-head">
-        <div className="row gap-16">
+        <div className="row gap-16" style={{ minWidth: 0 }}>
           <Avatar name={c.name} initials={c.initials} size="lg" online={c.online} />
-          <div><h1>{c.name}</h1>
-            <p className="row wrap gap-12"><span className="row gap-4"><Mail size={14} />{c.email}</span>{c.phone && <span className="row gap-4"><Phone size={14} />{c.phone}</span>}<span className="row gap-4"><MapPin size={14} />{c.district}, {c.state}</span></p></div>
+          <div className="grow"><h1>{c.name}</h1>
+            <p className="row wrap gap-12"><span className="row gap-4 grow-text"><Mail size={14} />{c.email}</span>{c.phone && <span className="row gap-4"><Phone size={14} />{c.phone}</span>}<span className="row gap-4"><MapPin size={14} />{c.district}, {c.state}</span></p></div>
         </div>
         <div className="row wrap">
           {c.conversation_id && <><Link to={`/lawyer/messages?c=${c.conversation_id}`} className="btn"><MessageSquare />Message</Link><button className="btn" onClick={() => calls.start(c.conversation_id)}><Phone />Call</button></>}
