@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "pages": "node walk.mjs",
+    "overflow": "node overflow.mjs",
     "live": "node live.mjs",
     "motion": "node motion.mjs"
   },

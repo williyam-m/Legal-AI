@@ -45,7 +45,8 @@ try {
   const live = async (p) => p.waitForFunction(() => /\d+:\d\d/.test(document.querySelector('.call-overlay .state')?.textContent || ''), null, { timeout: 30000 })
   await Promise.all([live(client), live(lawyer)]).then(() => ok('peer-to-peer audio connected')).catch(() => fail('call did not connect'))
   await client.waitForTimeout(3000)
-  const stats = await lawyer.evaluate(() => { const a = document.querySelector('audio'); return !!(a && a.srcObject && a.srcObject.getAudioTracks().length) })
+  // The thread may also hold voice-note players, so look for the element carrying the call's stream.
+  const stats = await lawyer.evaluate(() => [...document.querySelectorAll('audio')].some((a) => a.srcObject && a.srcObject.getAudioTracks().length))
   stats ? ok('remote audio track playing') : fail('no remote audio')
   await lawyer.click('button[aria-label="End call"]')
   await client.waitForFunction(() => !document.querySelector('.call-overlay'), null, { timeout: 15000 }).then(() => ok('hang-up reaches the other side')).catch(() => fail('call did not end for client'))
@@ -62,7 +63,7 @@ try {
       const el = document.querySelector('.call-caption')
       if (!el) return
       const t = el.textContent.trim()
-      const who = el.classList.contains('me') ? 'me' : el.classList.contains('bot') ? 'bot' : 'notice'
+      const who = el.classList.contains('me') ? 'me' : el.classList.contains('bot') ? 'bot' : 'status'
       const last = window.__captions.at(-1)
       const h = el.querySelector('.call-caption-text')?.getBoundingClientRect().height || 0
       if (t && (!last || last.t !== t)) window.__captions.push({ who, t, h })
@@ -96,6 +97,24 @@ try {
   banned ? fail(`turn prompt shown: "${banned.t}"`) : ok('no turn prompts in the caption')
   const wrapped = all.find((c) => c.h > 48) // one line of caption text plus padding
   wrapped ? fail(`caption wrapped onto more lines (${Math.round(wrapped.h)}px): ${wrapped.t.slice(0, 60)}`) : ok('captions stay within one line')
+  // Muting is shown by the mute button only: no notice or dark pill replaces the caption.
+  await client.click('.call-overlay button[aria-label="Mute"]')
+  await client.waitForTimeout(600)
+  const mutedView = await client.evaluate(() => {
+    const cap = document.querySelector('.call-caption')
+    const pill = cap?.querySelector('.call-caption-text')
+    return {
+      text: cap?.textContent.trim() || '',
+      cls: cap?.className || '',
+      bg: pill ? getComputedStyle(pill).backgroundColor : '',
+      unmute: !!document.querySelector('.call-overlay button[aria-label="Unmute"]'),
+    }
+  })
+  if (!mutedView.unmute) fail('mute button did not switch to Unmute')
+  else if (/muted/i.test(mutedView.text) || /\b(notice|status)\b/.test(mutedView.cls)) fail(`muting shows a caption notice: "${mutedView.text}" (${mutedView.cls})`)
+  else ok('muting keeps the caption clean (no notice)')
+  console.log('       muted caption:', JSON.stringify(mutedView))
+  await client.click('.call-overlay button[aria-label="Unmute"]')
   await client.click('button[aria-label="End call"]')
   await lawyer.goto(`${BASE}/lawyer/calls`); await lawyer.waitForTimeout(1500)
   ;(await lawyer.textContent('.page')).includes('Answered by your assistant') ? ok('lawyer sees assistant-handled call') : fail('call log missing')

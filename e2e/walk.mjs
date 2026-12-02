@@ -10,7 +10,7 @@ const problems = []
 async function watch(page, label) {
   page.on('console', (m) => { if (m.type() === 'error' && !/favicon|WebSocket/.test(m.text())) problems.push(`[${label}] console: ${m.text().slice(0, 300)}`) })
   page.on('pageerror', (e) => problems.push(`[${label}] pageerror: ${e.message.slice(0, 300)}`))
-  page.on('response', (r) => { if (r.status() === 404) problems.push('[' + label + '] 404 ' + r.url()); if (r.url().includes('/api/') && r.status() >= 500) problems.push(`[${label}] ${r.status()} ${r.url()}`) })
+  page.on('response', (r) => { if (r.status() === 404 || r.status() === 429) problems.push(`[${label}] ${r.status()} ${r.url()}`); if (r.url().includes('/api/') && r.status() >= 500) problems.push(`[${label}] ${r.status()} ${r.url()}`) })
 }
 
 async function shot(page, name, { full = false } = {}) {
@@ -52,7 +52,13 @@ try {
   await l.goto(`${BASE}/lawyer/cases`, { waitUntil: 'networkidle' }); await l.click('.card-link >> nth=0'); await l.waitForURL(/cases\/[0-9a-f-]{36}/); await shot(l, 'lawyer-case')
   for (const t of ['Hearings', 'Tasks', 'Documents', 'Notes', 'Timeline', 'Search']) { await l.click(`.tabs button:has-text("${t}")`); await shot(l, `lawyer-case-${t.toLowerCase()}`) }
   await l.goto(`${BASE}/lawyer/clients`, { waitUntil: 'networkidle' }); await l.click('tr.clickable >> nth=0'); await shot(l, 'lawyer-client')
-  await l.goto(`${BASE}/lawyer/calendar`, { waitUntil: 'networkidle' }); await l.click('.segmented button:has-text("Month")'); await shot(l, 'lawyer-calendar-month')
+  // Calendar opens on the month view; the agenda is the second option. Only the copy button shares the private feed link.
+  await l.goto(`${BASE}/lawyer/calendar`, { waitUntil: 'networkidle' })
+  const views = await l.locator('.segmented button').allTextContents()
+  if (views[0] !== 'Month' || views[1] !== 'Agenda') problems.push(`[lawyer] calendar views in the wrong order: ${views.join(', ')}`)
+  if (!(await l.locator('.cal-grid').count())) problems.push('[lawyer] calendar does not open on the month view')
+  if (await l.evaluate(() => document.body.innerText.includes('/api/calendar/feed/') || [...document.querySelectorAll('input')].some((i) => i.value.includes('/calendar/feed/')))) problems.push('[lawyer] calendar shows the private feed link')
+  await l.click('.segmented button:has-text("Agenda")'); await shot(l, 'lawyer-calendar-agenda')
   // AI bar
   await l.goto(`${BASE}/lawyer`, { waitUntil: 'networkidle' })
   await l.click('.ai-fab'); await l.click('.ai-suggest button >> nth=0')
@@ -68,6 +74,30 @@ try {
       await l.waitForFunction(() => !document.querySelector('.ai-panel button[aria-label="Stop recording"]'), null, { timeout: 3000 })
         .catch(() => problems.push('[lawyer] dictation could not be stopped from the mic button'))
     }
+  }
+  // Read aloud: the speaker button stops the voice while it is still loading and while it is playing.
+  await l.addInitScript(() => {
+    const play = HTMLMediaElement.prototype.play
+    HTMLMediaElement.prototype.play = function patched() { (window.__media ||= new Set()).add(this); return play.call(this) }
+  })
+  await l.goto(`${BASE}/lawyer/guides`, { waitUntil: 'networkidle' }); await l.click('.card-link >> nth=0'); await l.waitForSelector('button[aria-label="Read aloud"]')
+  const audible = () => l.evaluate(() => [...(window.__media || [])].some((a) => !a.paused && !a.ended) || !!window.speechSynthesis?.speaking)
+  const readBtn = l.locator('button[aria-label="Read aloud"], button[aria-label="Stop reading"]').first()
+  await readBtn.click() // starts downloading the voice
+  await l.waitForTimeout(150)
+  if ((await readBtn.getAttribute('aria-label')) !== 'Stop reading') problems.push('[lawyer] read aloud: button does not offer Stop while the voice loads')
+  await readBtn.click()
+  await l.waitForTimeout(8000) // long enough for the voice to arrive
+  if (await audible()) problems.push('[lawyer] read aloud: voice still played after stopping during loading')
+  if ((await readBtn.getAttribute('aria-label')) !== 'Read aloud') problems.push('[lawyer] read aloud: button stuck on Stop')
+  await readBtn.click()
+  const started = await l.waitForFunction(() => [...(window.__media || [])].some((a) => !a.paused && !a.ended) || !!window.speechSynthesis?.speaking, null, { timeout: 60000 }).then(() => true).catch(() => false)
+  if (!started) problems.push('[lawyer] read aloud: voice never started')
+  else {
+    await readBtn.click()
+    await l.waitForTimeout(1500)
+    if (await audible()) problems.push('[lawyer] read aloud: voice kept playing after Stop')
+    if ((await readBtn.getAttribute('aria-label')) !== 'Read aloud') problems.push('[lawyer] read aloud: button stuck on Stop after playing')
   }
   // dark mode
   await l.click('button[aria-label="Toggle dark mode"]'); await l.goto(`${BASE}/lawyer`, { waitUntil: 'networkidle' }); await shot(l, 'lawyer-home-dark')
@@ -93,7 +123,7 @@ try {
   await m.goto(`${BASE}/client/messages`, { waitUntil: 'networkidle' }); await shot(m, 'mobile-messages')
   await mc.close()
 } catch (e) {
-  problems.push(`FATAL: ${e.message.split('\n')[0]}`)
+  problems.push(`FATAL: ${e.message.split('\n').filter((x) => x.trim()).slice(0, 6).join(' | ')}`)
 } finally {
   await browser.close()
 }
