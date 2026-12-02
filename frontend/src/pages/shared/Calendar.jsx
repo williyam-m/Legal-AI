@@ -129,11 +129,11 @@ function Integrations() {
             : <span className="badge">Not set up on this server</span>}
         </div>
         <div className="row-top between wrap gap-12" style={{ paddingTop: 16, borderTop: '1px solid var(--line)' }}>
-          <div className="grow"><b>Subscribe from any calendar app</b><p className="small muted mt-4">Add this private link to Google, Apple or Outlook calendar (“Add calendar from URL”). Keep it secret.</p>
-            <div className="row mt-8"><input className="input mono" readOnly value={data.feed_url} onFocus={(e) => e.target.select()} /></div>
-          </div>
-          <div className="row">
-            <button className="btn btn-sm" onClick={() => { navigator.clipboard?.writeText(data.feed_url); toast('Link copied') }}><Copy />Copy</button>
+          <div className="grow"><b>Other calendar apps</b><p className="small muted mt-4">Copy your private calendar link and add it to Apple or Outlook calendar (“Add calendar from URL”). Keep it secret.</p></div>
+          <div className="row wrap">
+            <button className="btn btn-sm" onClick={async () => {
+              try { await navigator.clipboard.writeText(data.feed_url); toast('Link copied') } catch { toast("Couldn't copy the link. Check your browser permissions.", { error: true }) }
+            }}><Copy />Copy link</button>
             <button className="btn btn-sm btn-ghost" onClick={async () => { await api('/calendar/feed/rotate', { method: 'POST' }); reload(); toast('New link created. The old one no longer works.') }}><Link2 />New link</button>
           </div>
         </div>
@@ -144,7 +144,7 @@ function Integrations() {
 
 export default function CalendarPage() {
   const { isLawyer } = useAuth()
-  const [view, setView] = useState('agenda')
+  const [view, setView] = useState('month')
   const [cursor, setCursor] = useState(() => { const t = ist(new Date()); return { y: t.y, m: t.m } })
   const [selected, setSelected] = useState(null)
   const [creating, setCreating] = useState(null)
@@ -172,7 +172,7 @@ export default function CalendarPage() {
       <div className="page-head">
         <div><h1>{isLawyer ? 'Calendar' : 'Appointments'}</h1><p>{isLawyer ? 'Hearings, appointments and meetings in Indian Standard Time.' : 'Your hearings and meetings with your lawyers.'}</p></div>
         <div className="row">
-          <Segmented value={view} onChange={setView} options={[{ value: 'agenda', label: 'Agenda' }, { value: 'month', label: 'Month' }]} />
+          <Segmented value={view} onChange={setView} options={[{ value: 'month', label: 'Month' }, { value: 'agenda', label: 'Agenda' }]} />
           {isLawyer && <button className="btn btn-primary" onClick={() => setCreating(new Date())}><CalendarPlus />New event</button>}
           {!isLawyer && <Link to="/client/lawyers" className="btn btn-primary"><CalendarPlus />Book a meeting</Link>}
         </div>
