@@ -230,6 +230,7 @@ export default function AssistantSettings() {
                   <select className="select" style={{ width: 120 }} value={cfg.inbound_calls.ring_seconds} onChange={(e) => set('inbound_calls.ring_seconds', Number(e.target.value))}>{[10, 15, 20, 25, 30, 45, 60].map((s) => <option key={s} value={s}>{s} sec</option>)}</select>
                 </Row>
                 <Row title="Answer every call first"><Switch checked={cfg.inbound_calls.mode === 'always'} onChange={(v) => set('inbound_calls.mode', v ? 'always' : 'when_away')} label="Always answer" /></Row>
+                <Row title="Transcribe calls with clients" desc="Voice and video calls are written out live, summarised, and saved to the case file and memory. Both sides see that the call is being transcribed."><Switch checked={cfg.call_transcripts?.enabled ?? true} onChange={(v) => set('call_transcripts.enabled', v)} label="Transcribe calls" /></Row>
               </div>
 
               <div className="card card-pad">

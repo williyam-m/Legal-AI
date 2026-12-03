@@ -1,8 +1,10 @@
-/* Voice calls: peer-to-peer audio (with relay fallback), incoming-call alerts and assistant-handled calls. */
+/* Calls: peer-to-peer voice and video with screen sharing (relay fallback), live transcripts saved to the
+   case file, incoming-call alerts and assistant-handled calls. */
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
-import { Bot, Keyboard, Mic, MicOff, Phone, PhoneOff, Send, Square } from 'lucide-react'
+import { Bot, Captions, Keyboard, Mic, MicOff, MonitorOff, MonitorUp, Phone, PhoneOff, Send, Square, Video, VideoOff } from 'lucide-react'
 import { api } from '../lib/api'
-import { LiveVoiceSession, liveVoiceSupported } from '../lib/liveCall'
+import { useAuth } from '../lib/auth'
+import { CallTranscriber, LiveVoiceSession, liveVoiceSupported } from '../lib/liveCall'
 import { rt, useEvent } from '../lib/realtime'
 import { duration } from '../lib/format'
 import { playBase64, stopSpeaking, useRecorder } from '../lib/voice'
@@ -38,25 +40,56 @@ function useRingtone(active, pattern = 'ring') {
 }
 
 /* -------- peer connection -------- */
+// One audio and one video transceiver are negotiated up front, so the camera and screen sharing can be
+// switched on and off mid-call with replaceTrack() - no renegotiation, on voice and video calls alike.
 class Peer {
-  constructor(callId, iceServers, onRemote, onState) {
+  constructor({ callId, iceServers, caller, onRemote, onState, onMedia }) {
     this.callId = callId
+    this.caller = caller
     this.pending = []
+    this.onMedia = onMedia
+    this.remote = new MediaStream()
     this.pc = new RTCPeerConnection({ iceServers })
     this.pc.onicecandidate = (e) => { if (e.candidate) this.signal({ type: 'ice', candidate: e.candidate.toJSON() }) }
-    this.pc.ontrack = (e) => onRemote(e.streams[0])
+    this.pc.ontrack = (e) => {
+      if (!this.remote.getTracks().includes(e.track)) this.remote.addTrack(e.track)
+      onRemote(this.remote)
+    }
     this.pc.onconnectionstatechange = () => onState(this.pc.connectionState)
+    this.audio = null
+    this.video = null
   }
   signal(data) { rt.send({ type: 'call.signal', call_id: this.callId, data }) }
-  addStream(stream) { stream.getTracks().forEach((t) => this.pc.addTrack(t, stream)) }
-  async offer() {
-    const offer = await this.pc.createOffer({ offerToReceiveAudio: true })
+  // The caller creates the transceivers; the callee attaches its tracks to the ones in the offer.
+  setLocal(audioTrack, videoTrack) {
+    this.audioTrack = audioTrack
+    this.videoTrack = videoTrack || null
+    if (!this.caller) return
+    this.audio = this.pc.addTransceiver(audioTrack || 'audio', { direction: 'sendrecv' })
+    this.video = this.pc.addTransceiver(videoTrack || 'video', { direction: 'sendrecv' })
+  }
+  async attach() {
+    for (const t of this.pc.getTransceivers()) {
+      const kind = t.receiver.track?.kind
+      if (kind === 'audio' && !this.audio) this.audio = t
+      if (kind === 'video' && !this.video) this.video = t
+    }
+    if (this.audio) { this.audio.direction = 'sendrecv'; await this.audio.sender.replaceTrack(this.audioTrack || null) }
+    if (this.video) { this.video.direction = 'sendrecv'; await this.video.sender.replaceTrack(this.videoTrack || null) }
+  }
+  async sendVideo(track) {
+    this.videoTrack = track || null
+    if (this.video) await this.video.sender.replaceTrack(this.videoTrack).catch(() => {})
+  }
+  async offer(opts) {
+    const offer = await this.pc.createOffer(opts)
     await this.pc.setLocalDescription(offer)
     this.signal({ type: 'offer', sdp: offer.sdp })
   }
   async handle(data) {
     if (data.type === 'offer') {
       await this.pc.setRemoteDescription({ type: 'offer', sdp: data.sdp })
+      await this.attach()
       await this.flush()
       const answer = await this.pc.createAnswer()
       await this.pc.setLocalDescription(answer)
@@ -69,11 +102,16 @@ class Peer {
       else this.pending.push(data.candidate)
     } else if (data.type === 'ready') {
       await this.offer()
+    } else if (data.type === 'media') {
+      this.onMedia({ camera: !!data.camera, screen: !!data.screen })
     }
   }
   async flush() { for (const c of this.pending.splice(0)) await this.pc.addIceCandidate(c).catch(() => {}) }
   close() { try { this.pc.close() } catch { /* already closed */ } }
 }
+
+const CAMERA = { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' }
+export const screenShareSupported = () => typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getDisplayMedia
 
 export function CallProvider({ children }) {
   const toast = useToast()
@@ -82,22 +120,41 @@ export function CallProvider({ children }) {
   const [phase, setPhase] = useState('idle')      // idle | calling | connecting | live | assistant | ended
   const [muted, setMuted] = useState(false)
   const [elapsed, setElapsed] = useState(0)
+  const [camera, setCamera] = useState(false)     // my camera is being sent
+  const [sharing, setSharing] = useState(false)   // my screen is being sent
+  const [remoteMedia, setRemoteMedia] = useState({ camera: false, screen: false })
+  const [localStream, setLocalStream] = useState(null)
+  const [remoteStream, setRemoteStream] = useState(null)
+  const [captions, setCaptions] = useState([])    // live transcript lines (both sides)
+  const [transcript, setTranscript] = useState('idle') // idle | on | off | unavailable
   const peer = useRef(null)
-  const local = useRef(null)
+  const local = useRef(null)      // microphone (+ camera) stream
+  const screen = useRef(null)     // screen-share stream
+  const transcriber = useRef(null)
   const remoteAudio = useRef(null)
   const startedAt = useRef(null)
   const callRef = useRef(null)
+  const mediaRef = useRef({ camera: false, screen: false })
   callRef.current = call
 
+  const sendMedia = (next) => {
+    mediaRef.current = { ...mediaRef.current, ...next }
+    peer.current?.signal({ type: 'media', ...mediaRef.current })
+  }
+
   const cleanup = useCallback((message) => {
+    transcriber.current?.close(); transcriber.current = null
     peer.current?.close(); peer.current = null; peerPromise.current = null
     local.current?.getTracks().forEach((t) => t.stop()); local.current = null
+    screen.current?.getTracks().forEach((t) => t.stop()); screen.current = null
     if (remoteAudio.current) remoteAudio.current.srcObject = null
     stopSpeaking()
     startedAt.current = null
-    setMuted(false)
+    mediaRef.current = { camera: false, screen: false }
+    setMuted(false); setCamera(false); setSharing(false); setRemoteMedia({ camera: false, screen: false })
+    setLocalStream(null); setRemoteStream(null); setTranscript('idle')
     setPhase((p) => (p === 'idle' ? 'idle' : 'ended'))
-    setTimeout(() => { setCall(null); setPhase('idle'); setElapsed(0) }, message ? 1600 : 0)
+    setTimeout(() => { setCall(null); setPhase('idle'); setElapsed(0); setCaptions([]) }, message ? 1600 : 0)
     if (message) toast(message)
   }, [toast])
 
@@ -108,10 +165,38 @@ export function CallProvider({ children }) {
     return () => clearInterval(t)
   }, [phase])
 
-  const getMic = async () => {
-    if (local.current) return local.current
-    local.current = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
-    return local.current
+  // Live transcript: once connected, stream my own microphone to the transcriber.
+  useEffect(() => {
+    if (phase !== 'live' || !call?.transcribe || transcriber.current || !local.current) return
+    const t = new CallTranscriber({ callId: call.id, stream: local.current, onState: setTranscript })
+    transcriber.current = t
+    t.setMuted(muted)
+    t.start()
+  }, [phase, call?.id, call?.transcribe]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Concurrent callers (ringing + answered) share one request, so the camera and mic are opened once.
+  const mediaPromise = useRef(null)
+  const getMedia = (video) => {
+    if (local.current) return Promise.resolve(local.current)
+    if (!mediaPromise.current) mediaPromise.current = openMedia(video).finally(() => { mediaPromise.current = null })
+    return mediaPromise.current
+  }
+  const openMedia = async (video) => {
+    const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+    let stream
+    if (video) {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio, video: CAMERA })
+      } catch {
+        toast("Couldn't use the camera - continuing with voice.", { error: true })
+      }
+    }
+    if (!stream) stream = await navigator.mediaDevices.getUserMedia({ audio })
+    local.current = stream
+    setLocalStream(stream)
+    setCamera(stream.getVideoTracks().length > 0)
+    mediaRef.current.camera = stream.getVideoTracks().length > 0
+    return stream
   }
 
   const peerPromise = useRef(null)
@@ -122,31 +207,48 @@ export function CallProvider({ children }) {
 
   const makePeer = async (c) => {
     const { ice_servers: iceServers } = await api('/calls/ice')
-    const p = new Peer(c.id, iceServers, (stream) => {
-      if (remoteAudio.current) { remoteAudio.current.srcObject = stream; remoteAudio.current.play().catch(() => {}) }
-    }, (state) => {
-      if (state === 'connected') setPhase('live')
-      if (state === 'failed') { toast('The connection dropped.', { error: true }); hangup() } // eslint-disable-line no-use-before-define
+    const p = new Peer({
+      callId: c.id, iceServers, caller: !c.incoming,
+      onRemote: (stream) => {
+        setRemoteStream(stream)
+        if (remoteAudio.current && remoteAudio.current.srcObject !== stream) { remoteAudio.current.srcObject = stream; remoteAudio.current.play().catch(() => {}) }
+      },
+      onState: (state) => {
+        if (state === 'connected') { clearTimeout(p.restartTimer); setPhase('live'); p.signal({ type: 'media', ...mediaRef.current }) }
+        if (state === 'failed') {
+          // Try once to find a new network path (ICE restart) before giving up on the call.
+          if (!p.restarted) {
+            p.restarted = true
+            if (p.caller) p.offer({ iceRestart: true }).catch(() => {})
+            p.restartTimer = setTimeout(() => { if (peer.current === p && p.pc.connectionState !== 'connected') { toast('The connection dropped.', { error: true }); hangup() } }, 10000) // eslint-disable-line no-use-before-define
+            return
+          }
+          toast('The connection dropped.', { error: true }); hangup() // eslint-disable-line no-use-before-define
+        }
+      },
+      onMedia: setRemoteMedia,
     })
-    p.addStream(await getMic())
+    const stream = await getMedia(c.media === 'video')
+    const cam = stream.getVideoTracks()[0]
+    p.setLocal(stream.getAudioTracks()[0], screen.current?.getVideoTracks()[0] || cam)
     peer.current = p
     return p
   }
 
-  const start = async (conversationId) => {
+  const start = async (conversationId, { video = false } = {}) => {
     if (callRef.current) { toast("You're already on a call."); return }
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('Calls need microphone access, which this browser does not allow.')
-      const c = await api('/calls', { method: 'POST', body: { conversation_id: conversationId } })
+      const c = await api('/calls', { method: 'POST', body: { conversation_id: conversationId, media: video ? 'video' : 'audio' } })
       setCall(c)
       if (c.handled_by === 'assistant' && c.status === 'active') setPhase('assistant')
-      else { setPhase('calling'); getMic().catch(() => {}) }
+      else { setPhase('calling'); getMedia(c.media === 'video').catch(() => {}) }
     } catch (e) {
       toast(e.message, { error: true })
     }
   }
 
-  const accept = async () => {
+  const accept = async ({ video } = {}) => {
     const c = incoming
     setIncoming(null)
     try {
@@ -154,6 +256,7 @@ export function CallProvider({ children }) {
       setCall(updated)
       if (updated.handled_by === 'assistant') { setPhase('assistant'); return }
       setPhase('connecting')
+      await getMedia(video ?? updated.media === 'video')
       const p = await ensurePeer(updated)
       p.signal({ type: 'ready' }) // caller creates the offer once we're ready
     } catch (e) {
@@ -185,7 +288,60 @@ export function CallProvider({ children }) {
   const toggleMute = () => {
     const next = !muted
     local.current?.getAudioTracks().forEach((t) => { t.enabled = !next })
+    transcriber.current?.setMuted(next)
     setMuted(next)
+  }
+
+  const toggleCamera = async () => {
+    const stream = local.current
+    if (!stream) return
+    let track = stream.getVideoTracks()[0]
+    if (camera) {
+      track?.stop()
+      if (track) stream.removeTrack(track)
+      setCamera(false)
+      if (!sharing) await peer.current?.sendVideo(null)
+      sendMedia({ camera: false })
+    } else {
+      try {
+        const cam = await navigator.mediaDevices.getUserMedia({ video: CAMERA })
+        track = cam.getVideoTracks()[0]
+        stream.addTrack(track)
+      } catch {
+        toast("Couldn't use the camera.", { error: true })
+        return
+      }
+      setCamera(true)
+      if (!sharing) await peer.current?.sendVideo(track)
+      sendMedia({ camera: true })
+    }
+    setLocalStream(new MediaStream(stream.getTracks()))
+  }
+
+  const stopShare = useCallback(async () => {
+    screen.current?.getTracks().forEach((t) => t.stop())
+    screen.current = null
+    setSharing(false)
+    await peer.current?.sendVideo(local.current?.getVideoTracks()[0] || null)
+    sendMedia({ screen: false })
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const toggleShare = async () => {
+    if (sharing) { await stopShare(); return }
+    let display
+    try {
+      display = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 15, max: 30 } }, audio: false })
+    } catch {
+      return // the person cancelled the picker
+    }
+    const track = display.getVideoTracks()[0]
+    if (!track) return
+    track.contentHint = 'detail'
+    track.onended = () => { if (screen.current === display) stopShare() } // "Stop sharing" in the browser bar
+    screen.current = display
+    setSharing(true)
+    await peer.current?.sendVideo(track)
+    sendMedia({ screen: true })
   }
 
   /* -------- live events -------- */
@@ -203,6 +359,8 @@ export function CallProvider({ children }) {
     if (callRef.current?.id !== c.id) return
     setCall(c)
     peer.current?.close(); peer.current = null; peerPromise.current = null
+    local.current?.getVideoTracks().forEach((t) => { t.stop(); local.current.removeTrack(t) })
+    setCamera(false)
     setPhase('assistant')
   })
   useEvent('call.ended', (c) => {
@@ -223,6 +381,10 @@ export function CallProvider({ children }) {
       await p.handle(data)
     } catch (e) { console.error(e) }
   })
+  useEvent('call.caption', (line) => {
+    if (callRef.current?.id !== line.call_id) return
+    setCaptions((xs) => [...xs, line].slice(-40))
+  })
 
   // Closing or reloading the tab mid-call hangs up, so neither side is left "on a call".
   useEffect(() => {
@@ -238,6 +400,7 @@ export function CallProvider({ children }) {
   useRingtone(phase === 'calling', 'back')
 
   const value = { start, call, phase }
+  const media = { camera, sharing, remoteMedia, localStream, remoteStream, screenStream: sharing ? screen.current : null, captions, transcript }
   return (
     <CallContext.Provider value={value}>
       {children}
@@ -246,8 +409,8 @@ export function CallProvider({ children }) {
       {call && phase !== 'idle' && (
         phase === 'assistant'
           ? <AssistantCall call={call} elapsed={elapsed} onEnd={hangup} />
-          : <CallScreen call={call} phase={phase} elapsed={elapsed} muted={muted}
-              onMute={toggleMute} onEnd={hangup} onAssistant={toAssistant} />
+          : <CallScreen call={call} phase={phase} elapsed={elapsed} muted={muted} media={media}
+              onMute={toggleMute} onCamera={toggleCamera} onShare={toggleShare} onEnd={hangup} onAssistant={toAssistant} />
       )}
     </CallContext.Provider>
   )
@@ -255,40 +418,92 @@ export function CallProvider({ children }) {
 
 function IncomingCall({ call, onAccept, onDecline }) {
   const assistant = call.direction === 'assistant_outbound'
+  const video = call.media === 'video'
   return (
     <div className="incoming-card" role="alertdialog" aria-label="Incoming call">
       <div className="row gap-12">
         <span className="pulse-ring"><Avatar name={assistant ? call.assistant_name : call.other?.name} initials={assistant ? undefined : call.other?.initials} size="lg" /></span>
         <div className="grow">
-          <div className="tiny" style={{ opacity: 0.7 }}>{assistant ? 'Reminder call' : 'Incoming call'}</div>
+          <div className="tiny" style={{ opacity: 0.7 }}>{assistant ? 'Reminder call' : video ? 'Incoming video call' : 'Incoming call'}</div>
           <b style={{ fontSize: 16 }}>{assistant ? `${call.assistant_name}` : call.other?.name}</b>
           {assistant && <div className="tiny" style={{ opacity: 0.7 }}>on behalf of {call.other?.name}</div>}
         </div>
       </div>
       <div className="row mt-16 gap-12">
         <button className="btn btn-block" style={{ background: 'transparent', color: 'inherit', borderColor: 'currentColor' }} onClick={onDecline}><PhoneOff />Decline</button>
-        <button className="btn btn-block" style={{ background: 'var(--invert-fg)', color: 'var(--invert-bg)', borderColor: 'var(--invert-fg)' }} onClick={onAccept}><Phone />Answer</button>
+        {video && <button className="btn btn-block" style={{ background: 'transparent', color: 'inherit', borderColor: 'currentColor' }} onClick={() => onAccept({ video: false })}><Phone />Voice</button>}
+        <button className="btn btn-block" style={{ background: 'var(--invert-fg)', color: 'var(--invert-bg)', borderColor: 'var(--invert-fg)' }} onClick={() => onAccept({ video })}>{video ? <Video /> : <Phone />}Answer</button>
       </div>
     </div>
   )
 }
 
-function CallScreen({ call, phase, elapsed, muted, onMute, onEnd, onAssistant }) {
+/** A <video> bound to a MediaStream. */
+function StreamVideo({ stream, muted = true, className, mirror = false }) {
+  const ref = useRef(null)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    if (el.srcObject !== stream) el.srcObject = stream || null
+    if (stream) el.play().catch(() => {})
+  }, [stream, stream?.getTracks().length]) // eslint-disable-line react-hooks/exhaustive-deps
+  return <video ref={ref} className={`${className || ''} ${mirror ? 'mirror' : ''}`} autoPlay playsInline muted={muted} />
+}
+
+/** Live transcript lines, newest last; the call screen shows the latest two. */
+function CallCaptions({ lines, me }) {
+  const recent = lines.slice(-2)
+  if (!recent.length) return null
+  return (
+    <div className="call-cc" aria-live="polite">
+      {recent.map((l, i) => (
+        <div key={`${l.at}-${i}`} className="call-cc-line"><b>{l.speaker_id === me ? 'You' : l.name}</b><span>{captionTail(l.text, 140)}</span></div>
+      ))}
+    </div>
+  )
+}
+
+function CallScreen({ call, phase, elapsed, muted, media, onMute, onCamera, onShare, onEnd, onAssistant }) {
+  const { user } = useAuth()
+  const [cc, setCc] = useState(true)
   const fallback = call.assistant_fallback && call.direction === 'client_to_lawyer' && !call.incoming
   const status = phase === 'calling' ? 'Ringing…' : phase === 'connecting' ? 'Connecting…' : phase === 'ended' ? 'Call ended' : duration(elapsed)
+  const remoteVideo = phase === 'live' && (media.remoteMedia.camera || media.remoteMedia.screen) && media.remoteStream
+  const localVideo = media.sharing ? media.screenStream : media.camera ? media.localStream : null
+  const video = remoteVideo || localVideo
+  const recording = media.transcript === 'on'
   return (
-    <div className="call-overlay" role="dialog" aria-label="Call">
-      <span className={phase === 'calling' ? 'pulse-ring' : ''}><Avatar name={call.other?.name} initials={call.other?.initials} size="xl" /></span>
-      <div>
-        <div className="who">{call.other?.name}</div>
-        <div className="state mt-4">{status}</div>
+    <div className={`call-overlay ${video ? 'video' : ''}`} role="dialog" aria-label={call.media === 'video' ? 'Video call' : 'Call'}>
+      {remoteVideo && <StreamVideo stream={media.remoteStream} className={`call-remote from-peer ${media.remoteMedia.screen ? 'screen' : ''}`} />}
+      {localVideo && <StreamVideo stream={localVideo} className={remoteVideo ? 'call-self' : 'call-remote'} mirror={!media.sharing} />}
+      <div className="call-top">
+        {!remoteVideo && <span className={phase === 'calling' ? 'pulse-ring' : ''}><Avatar name={call.other?.name} initials={call.other?.initials} size="xl" /></span>}
+        <div>
+          <div className="who">{call.other?.name}</div>
+          <div className="state mt-4">
+            {status}
+            {media.remoteMedia.screen && phase === 'live' && ' · sharing their screen'}
+            {media.sharing && ' · you are sharing your screen'}
+          </div>
+          {recording && <div className="call-rec mt-8"><span className="rec-dot" />Transcribing · saved to the case file</div>}
+        </div>
       </div>
       {phase === 'calling' && fallback && (
         <p className="state" style={{ maxWidth: 360 }}>If they don't pick up in {call.ring_seconds}s, {call.assistant_name} will take your call.</p>
       )}
-      <div className="call-actions mt-24">
+      {cc && phase === 'live' && <CallCaptions lines={media.captions} me={user?.id} />}
+      <div className="call-actions">
         {phase !== 'calling' && (
           <div><button className={`call-btn ${muted ? 'on' : ''}`} onClick={onMute} aria-label={muted ? 'Unmute' : 'Mute'}>{muted ? <MicOff /> : <Mic />}</button><div className="call-label">{muted ? 'Unmute' : 'Mute'}</div></div>
+        )}
+        {phase !== 'calling' && (
+          <div><button className={`call-btn ${media.camera ? 'on' : ''}`} onClick={onCamera} aria-label={media.camera ? 'Turn camera off' : 'Turn camera on'}>{media.camera ? <Video /> : <VideoOff />}</button><div className="call-label">Camera</div></div>
+        )}
+        {phase === 'live' && screenShareSupported() && (
+          <div><button className={`call-btn ${media.sharing ? 'on' : ''}`} onClick={onShare} aria-label={media.sharing ? 'Stop sharing' : 'Share screen'}>{media.sharing ? <MonitorOff /> : <MonitorUp />}</button><div className="call-label">{media.sharing ? 'Stop share' : 'Share'}</div></div>
+        )}
+        {phase === 'live' && call.transcribe && (
+          <div><button className={`call-btn ${cc ? 'on' : ''}`} onClick={() => setCc((x) => !x)} aria-label={cc ? 'Hide captions' : 'Show captions'}><Captions /></button><div className="call-label">Captions</div></div>
         )}
         {phase === 'calling' && fallback && (
           <div><button className="call-btn" onClick={onAssistant} aria-label="Talk to the assistant"><Bot /></button><div className="call-label">Assistant</div></div>

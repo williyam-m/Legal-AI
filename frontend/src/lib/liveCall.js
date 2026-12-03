@@ -40,6 +40,146 @@ class Pcm16Capture extends AudioWorkletProcessor {
 registerProcessor('pcm16-capture', Pcm16Capture)
 `
 
+/**
+ * Stream a microphone as 16 kHz PCM16 frames (100 ms each): onFrame(ArrayBuffer, rms).
+ * Returns { stop() }. Uses an AudioWorklet where available, a ScriptProcessor otherwise.
+ */
+export async function capturePcm(stream, onFrame) {
+  const Ctx = window.AudioContext || window.webkitAudioContext
+  const ctx = new Ctx()
+  if (ctx.state === 'suspended') await ctx.resume().catch(() => {})
+  const source = ctx.createMediaStreamSource(stream)
+  const sink = ctx.createGain()
+  sink.gain.value = 0 // keep the graph pulling audio without making it audible
+  let node = null
+  if (ctx.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
+    const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }))
+    try {
+      await ctx.audioWorklet.addModule(url)
+      node = new AudioWorkletNode(ctx, 'pcm16-capture')
+      node.port.onmessage = (e) => onFrame(e.data.pcm, e.data.rms)
+    } catch { node = null } finally {
+      URL.revokeObjectURL(url)
+    }
+  }
+  if (!node) { // older browsers without AudioWorklet
+    node = ctx.createScriptProcessor(4096, 1, 1)
+    const ratio = ctx.sampleRate / TARGET_RATE
+    let buf = new Int16Array(FRAME)
+    let n = 0, pos = 0, acc = 0, accN = 0, sq = 0
+    node.onaudioprocess = (e) => {
+      const ch = e.inputBuffer.getChannelData(0)
+      for (let i = 0; i < ch.length; i++) {
+        acc += ch[i]; accN++; pos += 1
+        if (pos < ratio) continue
+        pos -= ratio
+        let v = acc / accN
+        acc = 0; accN = 0
+        v = v > 1 ? 1 : v < -1 ? -1 : v
+        sq += v * v
+        buf[n++] = v < 0 ? v * 0x8000 : v * 0x7fff
+        if (n === buf.length) {
+          onFrame(buf.buffer, Math.sqrt(sq / n))
+          buf = new Int16Array(FRAME); n = 0; sq = 0
+        }
+      }
+    }
+  }
+  source.connect(node)
+  node.connect(sink).connect(ctx.destination)
+  return {
+    stop() {
+      try { node.disconnect(); source.disconnect() } catch { /* already disconnected */ }
+      if (node.port) node.port.onmessage = null
+      if ('onaudioprocess' in node) node.onaudioprocess = null
+      ctx.close().catch(() => {})
+    },
+  }
+}
+
+function socketUrl(path) {
+  const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
+  return `${proto}://${window.location.host}/api${path}`
+}
+
+/**
+ * Live transcript of a call between people. Streams this browser's own microphone (so every line is
+ * attributed to the right speaker); the server transcribes each utterance, saves it to the call and
+ * pushes it to both sides as a 'call.caption' event.
+ */
+export class CallTranscriber {
+  constructor({ callId, stream, onState }) {
+    this.callId = callId
+    this.stream = stream
+    this.onState = onState || (() => {})
+    this.ws = null
+    this.capture = null
+    this.ready = false
+    this.closed = false
+    this.muted = false
+    this.retries = 0
+  }
+
+  async start() {
+    try {
+      this.capture = await capturePcm(new MediaStream(this.stream.getAudioTracks()), (pcm) => this.onFrame(pcm))
+    } catch {
+      this.onState('unavailable')
+      return
+    }
+    this.connect()
+  }
+
+  connect() {
+    if (this.closed) return
+    const ws = new WebSocket(socketUrl(`/calls/${this.callId}/transcribe`))
+    ws.binaryType = 'arraybuffer'
+    this.ws = ws
+    ws.onopen = async () => {
+      let token = getToken()
+      if (!token) token = (await refreshSession())?.access_token || getToken()
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'auth', token }))
+    }
+    ws.onmessage = (e) => {
+      let msg
+      try { msg = JSON.parse(e.data) } catch { return }
+      if (msg.type === 'ready') { this.ready = true; this.retries = 0; this.onState('on') }
+    }
+    ws.onclose = (e) => {
+      if (this.ws !== ws) return
+      this.ws = null
+      this.ready = false
+      if (this.closed) return
+      if (e.code === 4401 && this.retries < 1) { this.retries += 1; refreshSession().then(() => this.connect()); return }
+      if (e.code < 4000 && this.retries < 3) { this.retries += 1; setTimeout(() => this.connect(), 800 * this.retries); return }
+      this.onState(e.code === 4403 ? 'off' : 'unavailable')
+    }
+  }
+
+  onFrame(pcm) {
+    if (this.muted || !this.ready) return
+    const ws = this.ws
+    if (ws && ws.readyState === WebSocket.OPEN && ws.bufferedAmount < 256 * 1024) ws.send(pcm)
+  }
+
+  setMuted(on) {
+    this.muted = on
+    if (on && this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ type: 'flush' }))
+  }
+
+  close() {
+    if (this.closed) return
+    this.closed = true
+    const ws = this.ws
+    this.ws = null
+    // Closing the socket ends the last utterance; the server finishes transcribing it.
+    try { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'flush' })) } catch { /* closing */ }
+    try { ws?.close(1000) } catch { /* already closed */ }
+    this.capture?.stop()
+    this.capture = null
+  }
+}
+
 export const liveVoiceSupported = () => typeof window !== 'undefined'
   && typeof WebSocket !== 'undefined'
   && !!navigator.mediaDevices?.getUserMedia
@@ -65,9 +205,7 @@ export class LiveVoiceSession {
     this.authRetried = false
     // capture
     this.stream = null
-    this.ctx = null
-    this.node = null
-    this.source = null
+    this.capture = null
     // playback
     this.gen = 0
     this.queue = []
@@ -92,8 +230,7 @@ export class LiveVoiceSession {
 
   connect() {
     if (this.closed) return
-    const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
-    const ws = new WebSocket(`${proto}://${window.location.host}/api/calls/${this.callId}/live`)
+    const ws = new WebSocket(socketUrl(`/calls/${this.callId}/live`))
     ws.binaryType = 'arraybuffer'
     this.ws = ws
     ws.onopen = async () => {
@@ -165,61 +302,7 @@ export class LiveVoiceSession {
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
     })
-    const Ctx = window.AudioContext || window.webkitAudioContext
-    this.ctx = new Ctx()
-    if (this.ctx.state === 'suspended') await this.ctx.resume().catch(() => {})
-    this.source = this.ctx.createMediaStreamSource(this.stream)
-    let worklet = false
-    if (this.ctx.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
-      const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }))
-      try {
-        await this.ctx.audioWorklet.addModule(url)
-        worklet = true
-      } catch { /* fall back below */ } finally {
-        URL.revokeObjectURL(url)
-      }
-    }
-    if (worklet) {
-      this.node = new AudioWorkletNode(this.ctx, 'pcm16-capture')
-      this.node.port.onmessage = (e) => this.onFrame(e.data.pcm, e.data.rms)
-      this.source.connect(this.node)
-      // Keep the graph pulling audio without making it audible.
-      const sink = this.ctx.createGain()
-      sink.gain.value = 0
-      this.node.connect(sink).connect(this.ctx.destination)
-    } else {
-      this.node = this.legacyCapture()
-    }
-  }
-
-  // Older browsers without AudioWorklet.
-  legacyCapture() {
-    const proc = this.ctx.createScriptProcessor(4096, 1, 1)
-    const ratio = this.ctx.sampleRate / TARGET_RATE
-    let buf = new Int16Array(FRAME)
-    let n = 0, pos = 0, acc = 0, accN = 0, sq = 0
-    proc.onaudioprocess = (e) => {
-      const ch = e.inputBuffer.getChannelData(0)
-      for (let i = 0; i < ch.length; i++) {
-        acc += ch[i]; accN++; pos += 1
-        if (pos < ratio) continue
-        pos -= ratio
-        let s = acc / accN
-        acc = 0; accN = 0
-        s = s > 1 ? 1 : s < -1 ? -1 : s
-        sq += s * s
-        buf[n++] = s < 0 ? s * 0x8000 : s * 0x7fff
-        if (n === buf.length) {
-          this.onFrame(buf.buffer, Math.sqrt(sq / n))
-          buf = new Int16Array(FRAME); n = 0; sq = 0
-        }
-      }
-    }
-    this.source.connect(proc)
-    const sink = this.ctx.createGain()
-    sink.gain.value = 0
-    proc.connect(sink).connect(this.ctx.destination)
-    return proc
+    this.capture = await capturePcm(this.stream, (pcm, rms) => this.onFrame(pcm, rms))
   }
 
   onFrame(pcm, rms) {
@@ -335,14 +418,9 @@ export class LiveVoiceSession {
   }
 
   releaseMic() {
-    try { this.node?.disconnect(); this.source?.disconnect() } catch { /* */ }
-    if (this.node?.port) this.node.port.onmessage = null
-    if (this.node && 'onaudioprocess' in this.node) this.node.onaudioprocess = null
+    this.capture?.stop()
     this.stream?.getTracks().forEach((t) => t.stop())
-    this.ctx?.close().catch(() => {})
+    this.capture = null
     this.stream = null
-    this.ctx = null
-    this.node = null
-    this.source = null
   }
 }
