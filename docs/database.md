@@ -61,7 +61,7 @@ users ── calendar_connections (Google tokens, feed token)
 | Table | Key columns |
 |---|---|
 | `documents` | `case_id?`, `client_id`, `uploaded_by`, `uploader_role`, `original_name`, `stored_path`, `mime_type`, `size_bytes`, `sha256`, `visibility`, `status` (uploaded\|processing\|ready\|failed), `doc_type`, `title`, `summary`, `extracted` JSONB (`fields`: case numbers, CNR, FIR, sections, amounts, dates, next dates, courts, police stations, parties, deadlines, action items), `text_content`, `page_count`, `ocr_used`, `error` |
-| `memory_items` | `tenant_id`, `case_id?`, `client_id?`, `source_type` (case\|document\|message\|note\|event\|hearing\|call\|draft), `source_id`, `chunk_index`, `title`, `content`, `visibility`, `embedding vector(1024)` (HNSW cosine), `tsv` (generated full-text, GIN) |
+| `memory_items` | `tenant_id`, `case_id?`, `client_id?`, `source_type` (case\|document\|message\|note\|event\|hearing\|call\|draft), `source_id`, `chunk_index`, `title`, `content`, `visibility`, `embedding vector(1024)` (HNSW cosine), `tsv` (blind keyword index: `simple` tsvector of keyed word hashes, written by the app, GIN) |
 | `case_memories` | PK `case_id`; `summary` (lawyer), `client_summary`, `key_facts`, `next_steps`, `risks` (JSONB), `source_hash` (skip regeneration when unchanged), `generated_by` (assistant\|fallback) |
 | `knowledge_articles` | `slug`, `title`, `category`, `summary`, `body_md`, `tags[]`, `practice_areas[]`, `reading_minutes`, `content_hash` |
 | `knowledge_chunks` | `article_id`, `chunk_index`, `heading`, `content`, `embedding vector(1024)` (HNSW), `tsv` (GIN) |
@@ -83,6 +83,9 @@ users ── calendar_connections (Google tokens, feed token)
 | `assistant_settings` | PK `lawyer_id`; `config` JSONB (validated by `AssistantConfig`) |
 | `assistant_actions` | Audit: `channel` (chat\|call\|outbound\|copilot), `action`, `summary`, `detail`, links to client/case/conversation/call |
 | `outreach` | `kind` (hearing_reminder\|appointment_reminder\|deadline_reminder\|document_request\|case_update\|custom), `ref_type`/`ref_id`, `dedupe_key` (unique, idempotent planning), `channel` (call\|message), `scheduled_for`, `status` (scheduled\|in_progress\|completed\|no_answer\|failed\|cancelled\|skipped), `attempts`, `message`, `result`, `call_id`, `created_by` |
+
+## Encryption at rest
+Columns holding client or case content are stored as AES-256-GCM tokens (`enc1:<key id>:<data>`), so they are `text` in Postgres even where the model holds JSON: `calls.transcript`, `documents.extracted`, `drafts.answers`, `analyses.inputs`/`result`, `case_memories.key_facts`/`next_steps`/`risks` (migration `0004`). Encrypted columns cannot be filtered or sorted in SQL other than `= ''` / `IS NULL`. See *features.md §16*.
 
 ## Notable indexes
 `lawyer_profiles(state, district)`, GIN on `practice_areas`; `cases(tenant_id, status)`; `hearings(tenant_id, starts_at)`; `messages(conversation_id, created_at)`; `calendar_events(owner_id, starts_at)` and `(client_id, starts_at)`; `outreach(status, scheduled_for)`; HNSW (`vector_cosine_ops`) on both embedding columns; GIN on both `tsv` columns.

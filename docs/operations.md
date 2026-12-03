@@ -6,7 +6,8 @@ Created by `./scripts/bootstrap.sh` from `.env.example` with random secrets (nev
 | Variable | Purpose |
 |---|---|
 | `APP_ENV` | `development` or `production` (production enforces strong secrets and secure cookies, hides API docs) |
-| `SECRET_KEY`, `ENCRYPTION_KEY` | Token signing; encryption of stored integration tokens |
+| `SECRET_KEY`, `ENCRYPTION_KEY` | Token signing; encryption at rest of all client/case data, files and integration tokens (back this key up - data is unreadable without it) |
+| `ENCRYPTION_PREVIOUS_KEYS` | Comma-separated old encryption keys, still readable during a key rotation (empty normally) |
 | `PUBLIC_BASE_URL`, `CORS_ORIGINS`, `COOKIE_SECURE` | Public URL, allowed browser origins, `Secure` cookies (true behind HTTPS) |
 | `POSTGRES_*`, `REDIS_PASSWORD`, `*_PORT` | Data services (bound to 127.0.0.1) |
 | `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | Any OpenAI-compatible endpoint; default local Ollama `qwen2.5:3b` |
@@ -37,8 +38,9 @@ Development: `docker compose -f docker-compose.yml -f docker-compose.dev.yml up 
 |---|---|---|
 | API smoke test | `docker compose exec api python tests/smoke_api.py` | 45 checks: directory & filters, sign-up, consultation, acceptance, assistant chat reply, case/hearing/task/stage, reminder planning, slot booking, ICS feed, document OCR & extraction, guides, streamed chat bar, TURN credentials, assistant-answered call, dashboards, settings, preview, activity, notifications, TTS → STT round trip |
 | Page walk | `cd e2e && BASE=http://localhost:5180 npm run pages` | Every public, lawyer and client page (desktop + mobile, light + dark); fails on console errors, 404s and 5xx; screenshots in `e2e/shots/` |
+| Encryption unit tests | `docker compose run --rm api test tests/test_crypto.py` | Field/file round trips, legacy plaintext, tamper detection, key rotation, column types, blind index |
 | Landing motion | `cd e2e && BASE=http://localhost:5180 npm run motion` | Each landing page on desktop, mobile and dark: the 3D scene renders, the hero and step strip stay pinned, progress follows the scrollbar forwards and backwards, every scroll block finishes in place, no sideways scrolling, and reduced motion shows all content |
-| Live journeys | `cd e2e && BASE=http://localhost:5180 npm run live` | Two browsers: presence, live chat, read receipts, peer-to-peer WebRTC call with audio, hang-up, assistant-answered call with a spoken/typed turn, call log |
+| Live journeys | `cd e2e && BASE=http://localhost:5180 npm run live` | Two browsers: presence, live chat, read receipts, peer-to-peer WebRTC call with audio, hang-up, video call with screen sharing, live transcript docked above the controls and draggable, minimise / expand, Document Picture-in-Picture pop-out and return, assistant-answered call with a spoken/typed turn, call log |
 
 ## Troubleshooting
 * **Assistant replies are generic / slow**: check `curl localhost:11434/api/tags` lists both models. Without a model the product still works with rule-based replies and extractive answers.
@@ -50,4 +52,5 @@ Development: `docker compose -f docker-compose.yml -f docker-compose.dev.yml up 
 ## Production checklist
 * `APP_ENV=production`, `COOKIE_SECURE=true`, HTTPS in front of `web`, real `PUBLIC_BASE_URL`/`CORS_ORIGINS`.
 * `DEMO_MODE=false`; rotate all secrets; private TURN credentials.
+* Keep `ENCRYPTION_KEY` in a secret store and back it up separately from the database. To rotate: move the current key to `ENCRYPTION_PREVIOUS_KEYS`, set a new `ENCRYPTION_KEY`, restart (data is re-encrypted on start), then clear `ENCRYPTION_PREVIOUS_KEYS`.
 * Back up the `pgdata` and `uploads` volumes; run several API replicas safely (realtime fans out through Redis, jobs through the queue).

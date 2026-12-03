@@ -48,7 +48,7 @@ Legal AI fixes both sides:
 - **Find a lawyer near you**: browse advocates in any Indian state, union territory and district. Filter by area of law, language, experience and fee, and sort by best match, rating, experience or lowest fee. If your district has no match, the search widens to your state and then to all of India.
 - **Trustworthy profiles**: Bar Council enrolment, courts of practice, languages, fees, reviews and live availability on every profile.
 - **Consultation requests**: describe your problem in your own words. The lawyer accepts (or declines) and you're connected instantly.
-- **Chat, voice notes, voice and video calls**: message your lawyer, send voice notes in Tamil, Hindi or English (written out automatically), share documents, and make voice or video calls in the app, with screen sharing and a live transcript saved to your case.
+- **Chat, voice notes, voice and video calls**: message your lawyer, send voice notes in Tamil, Hindi or English (written out automatically), share documents, and make voice or video calls in the app, with screen sharing and a live transcript (docked above the call controls, drag it anywhere) saved to your case. Minimise a call to a floating card or pop it out to picture-in-picture while you keep working.
 - **Switch without starting over**: ask to move to another lawyer or the support team; your messages, documents, calls and case details go with you.
 - **Book meetings**: pick a free slot for a phone call, video call or office visit; it lands in both calendars.
 - **Track your case**: see the current stage of your matter on the real Indian court process (for example FIR → bail → chargesheet → trial, or a Section 138 cheque-bounce complaint), what it means, and what comes next.
@@ -106,6 +106,7 @@ Every lawyer gets a personal assistant that works exactly the way they configure
 - **Ask Legal AI**: an AI chat bar on every signed-in page, aware of the open case, your schedule and Indian law.
 - **Voice everywhere**: speak instead of typing (voice notes, dictated notes and hearing outcomes, voice questions) and listen to any answer, brief or guide read aloud in Indian languages.
 - **Real-time**: live messages, typing indicators, read receipts, presence and notifications.
+- **Encrypted**: messages, documents, voice notes, call transcripts, notes, drafts and case memory are encrypted at rest (AES-256-GCM, rotatable keys); calls are encrypted in transit (DTLS-SRTP).
 - **India-first**: every state, union territory and district; Indian courts, case types and procedures; BNS/BNSS/BSA alongside IPC/CrPC references; IST dates; 13 Indian languages; emergency and legal-aid helplines.
 - **Two separate workspaces**: a client app and a lawyer app, each designed for its own workflow; every practice's data is fully isolated.
 - **Polished experience**: clean black-and-white design, light mode by default with a dark mode toggle, responsive on phones, and scroll-linked 3D landing pages.
@@ -153,6 +154,7 @@ Press **⌘ J** (Mac) or **Ctrl J** (Windows/Linux), or click **Ask Legal AI** i
 ## Privacy and safety
 
 - Clients see only their own matters; each practice's data is fully separated.
+- Everything clients and lawyers share - messages, documents, voice notes, call transcripts, notes and drafts - is encrypted when stored, and calls are encrypted while they travel.
 - Documents are private by default and served through short-lived links; Aadhaar numbers in uploads are masked.
 - The assistant shares facts from the lawyer's records and general legal information only. Anything needing legal judgement goes to the lawyer.
 - Every assistant action is logged for the lawyer.

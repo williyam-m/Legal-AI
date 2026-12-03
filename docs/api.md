@@ -188,3 +188,6 @@ Realtime: `handover.updated {id, client_id, status, conversation_id?}` to the cl
 Client → server: `ping`, `typing {conversation_id}`, `call.signal {call_id, data: {type: offer|answer|ice|ready, …}}`.
 
 Server → client events (`{"type", "data"}`): `message.new`, `message.updated`, `conversation.read`, `typing`, `presence.updated`, `notification.new`, `engagement.updated`, `case.updated`, `task.updated`, `document.updated`, `calendar.updated`, `assistant.action`, `outreach.updated`, `call.incoming`, `call.accepted`, `call.assistant`, `call.ended`, `call.signal`, `draft.updated`, `analysis.updated`.
+
+## Encryption
+Responses always carry plaintext: data is encrypted at rest by the server and decrypted only for authorised requests. Document and voice-note downloads (`/media/documents/{id}`, `/media/voice/{message_id}`) are decrypted in memory and served with `Cache-Control: private`.
