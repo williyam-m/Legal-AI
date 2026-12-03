@@ -1,4 +1,5 @@
-// Two real browsers: live chat, a peer-to-peer voice call, and an assistant-answered call.
+// Two real browsers: live chat, a peer-to-peer voice call, a video call with screen sharing and live
+// transcript, and an assistant-answered call.
 import { chromium } from 'playwright'
 
 const BASE = process.env.BASE || 'http://localhost:5181'
@@ -9,11 +10,12 @@ const fail = (m) => { problems.push(m); console.log('FAIL ', m) }
 // SPOKEN=/path/question.wav makes the fake microphone say that recording (16 kHz WAV, leading silence
 // so the greeting finishes first), to test live speech on the assistant call end to end.
 const micArgs = process.env.SPOKEN ? [`--use-file-for-fake-audio-capture=${process.env.SPOKEN}`] : []
-const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required', ...micArgs] })
+const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--auto-select-desktop-capture-source=Entire screen', '--autoplay-policy=no-user-gesture-required', ...micArgs] })
 async function session(email) {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 820 }, permissions: ['microphone'] })
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 820 }, permissions: ['microphone', 'camera'] })
   const page = await ctx.newPage()
   page.on('pageerror', (e) => fail(`[${email}] pageerror ${e.message}`))
+  page.on('console', (m) => { if (m.type() === 'error') console.log(`[${email}] console: ${m.text().slice(0, 300)}`) })
   await page.goto(`${BASE}/signin`)
   await page.fill('input[type=email]', email)
   await page.fill('input[type=password]', 'Demo@1234')
@@ -43,13 +45,47 @@ try {
   await lawyer.waitForSelector('.incoming-card', { timeout: 15000 }).then(() => ok('incoming call shown')).catch(() => fail('no incoming call'))
   await lawyer.click('.incoming-card button:has-text("Answer")')
   const live = async (p) => p.waitForFunction(() => /\d+:\d\d/.test(document.querySelector('.call-overlay .state')?.textContent || ''), null, { timeout: 30000 })
-  await Promise.all([live(client), live(lawyer)]).then(() => ok('peer-to-peer audio connected')).catch(() => fail('call did not connect'))
+  const callState = async (p) => p.evaluate(() => document.querySelector('.call-overlay .state')?.textContent || document.querySelector('.incoming-card')?.textContent || 'no call ui')
+  await Promise.all([live(client), live(lawyer)]).then(() => ok('peer-to-peer audio connected'))
+    .catch(async () => fail(`call did not connect (lawyer: ${await callState(lawyer)} | client: ${await callState(client)})`))
   await client.waitForTimeout(3000)
   // The thread may also hold voice-note players, so look for the element carrying the call's stream.
   const stats = await lawyer.evaluate(() => [...document.querySelectorAll('audio')].some((a) => a.srcObject && a.srcObject.getAudioTracks().length))
   stats ? ok('remote audio track playing') : fail('no remote audio')
   await lawyer.click('button[aria-label="End call"]')
   await client.waitForFunction(() => !document.querySelector('.call-overlay'), null, { timeout: 15000 }).then(() => ok('hang-up reaches the other side')).catch(() => fail('call did not end for client'))
+
+  // video call: lawyer -> client, with camera both ways, screen sharing and the live transcript
+  await lawyer.click('button[aria-label="Video call"]')
+  await client.waitForSelector('.incoming-card:has-text("video call")', { timeout: 15000 }).then(() => ok('incoming video call shown')).catch(() => fail('no incoming video call'))
+  await client.click('.incoming-card button:has-text("Answer")')
+  await Promise.all([live(client), live(lawyer)]).then(() => ok('video call connected')).catch(async () => {
+    fail(`video call did not connect (lawyer: ${await callState(lawyer)} | client: ${await callState(client)})`)
+  })
+  const remoteVideo = (p) => p.waitForFunction(() => {
+    const v = document.querySelector('.call-overlay video.from-peer')
+    return v && v.srcObject && v.srcObject.getVideoTracks().some((t) => t.readyState === 'live') && v.videoWidth > 0
+  }, null, { timeout: 20000 })
+  await Promise.all([remoteVideo(client), remoteVideo(lawyer)]).then(() => ok('both sides see each other on camera')).catch(() => fail('remote video not shown'))
+  await lawyer.waitForSelector('.call-rec:has-text("Transcribing")', { timeout: 15000 }).then(() => ok('transcript indicator shown')).catch(() => fail('transcription not running'))
+  // Screen sharing (Chromium's fake capture picks a screen without a prompt)
+  await lawyer.click('button[aria-label="Share screen"]')
+  await client.waitForSelector('.call-overlay .state:has-text("sharing their screen")', { timeout: 15000 }).then(() => ok('client sees the shared screen')).catch(() => fail('screen share not received'))
+  await lawyer.click('button[aria-label="Stop sharing"]')
+  await client.waitForFunction(() => !/sharing their screen/.test(document.querySelector('.call-overlay .state')?.textContent || ''), null, { timeout: 15000 })
+    .then(() => ok('screen share stopped, camera back')).catch(() => fail('screen share did not stop'))
+  if (process.env.SPOKEN) {
+    await lawyer.waitForSelector('.call-cc-line', { timeout: 60000 }).then(() => ok('live caption from the transcript')).catch(() => fail('no live caption'))
+  }
+  await lawyer.click('button[aria-label="Turn camera off"]')
+  await client.waitForFunction(() => !document.querySelector('.call-overlay video.from-peer'), null, { timeout: 15000 })
+    .then(() => ok('camera off reaches the other side')).catch(() => fail('camera off not reflected'))
+  await client.click('button[aria-label="End call"]')
+  await lawyer.waitForFunction(() => !document.querySelector('.call-overlay'), null, { timeout: 15000 }).then(() => ok('video call ended for both')).catch(() => fail('video call did not end'))
+  await lawyer.goto(`${BASE}/lawyer/calls`)
+  await lawyer.waitForFunction(() => /video call/.test(document.querySelector('.page')?.textContent || ''), null, { timeout: 10000 })
+    .then(() => ok('video call in the call log')).catch(() => fail('video call missing from the log'))
+  await lawyer.goto(`${BASE}/lawyer/messages`); await lawyer.waitForSelector('.thread-head')
 
   // lawyer goes "In court" -> assistant takes the call
   await lawyer.goto(`${BASE}/lawyer`); await lawyer.click('.segmented button:has-text("In court")'); await lawyer.waitForTimeout(800)

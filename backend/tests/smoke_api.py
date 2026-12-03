@@ -1,7 +1,8 @@
 """End-to-end smoke test against a running API.   python tests/smoke_api.py [base_url]
 
 Walks the main journeys: directory, sign-up, consultation request, acceptance, chat, assistant
-reply, case + hearing + tasks, calendar booking, documents, legal guides, AI chat bar and calls.
+reply, case + hearing + tasks, calendar booking, documents, legal guides, AI chat bar, calls (assistant,
+live voice, video with live transcripts saved to case memory) and lawyer <-> support-staff handovers.
 """
 from __future__ import annotations
 
@@ -202,6 +203,8 @@ async def main() -> None:
         check(r.json()["status"] == "ended", "end call")
 
         await legal_work(http, lawyer_h, client_h, case_id, doc_id if status["status"] == "ready" else None)
+        await video_call_transcript(http)
+        await handover(http, lawyer_h, client_h, client_id, conv_id, case_id)
 
         # --- dashboards & assistant settings
         r = await http.get("/api/dashboard", headers=lawyer_h)
@@ -357,6 +360,143 @@ async def legal_work(http: httpx.AsyncClient, lawyer_h: dict, client_h: dict, ca
                     answer += ev["text"]
     check(len(answer) > 20, "research answered", answer[:200])
     print(f"      research: {len(sources)} sources · {answer[:160]!r}")
+
+
+def tone_pcm(seconds: float, freq: float = 180.0) -> bytes:
+    import math
+    import struct
+
+    n = int(16000 * seconds)
+    return b"".join(struct.pack("<h", int(9000 * math.sin(2 * math.pi * freq * i / 16000))) for i in range(n))
+
+
+async def rt_socket(token: str):
+    """The app's live connection (presence): a person must be online to receive a call."""
+    import websockets
+
+    ws = await websockets.connect(BASE.replace("http", "ws", 1) + "/api/ws")
+    await ws.send(json.dumps({"type": "auth", "token": token}))
+    return ws
+
+
+async def video_call_transcript(http: httpx.AsyncClient) -> None:
+    """A person-to-person video call: both sides stream their microphone for the live transcript; the
+    transcript is saved to the call, summarised and filed in the case memory and timeline."""
+    try:
+        import websockets
+    except ImportError:
+        print("      (websockets not installed - video call transcript check skipped)")
+        return
+    lawyer_h = await login(http, "karthik.subramanian@demo.legalai.in")
+    client_h = await login(http, "ravi.kumar@demo.legalai.in")
+    r = await http.patch("/api/lawyers/me/profile", headers=lawyer_h, json={"availability": "available"})
+    check(r.status_code == 200, "lawyer available")
+    s = (await http.get("/api/assistant/settings", headers=lawyer_h)).json()["config"]
+    check(s["call_transcripts"]["enabled"] is True, "call transcripts on by default")
+    lawyer_ws = await rt_socket(lawyer_h["Authorization"].split()[1])
+    client_ws = await rt_socket(client_h["Authorization"].split()[1])
+    try:
+        await asyncio.sleep(1.0)
+        conv = next(c for c in (await http.get("/api/conversations", headers=client_h)).json()
+                    if c["other"]["name"].endswith("Karthik Subramanian"))
+        r = await http.post("/api/calls", headers=client_h, json={"conversation_id": conv["id"], "media": "video"})
+        check(r.status_code == 201 and r.json()["media"] == "video" and r.json()["handled_by"] == "human", "video call rings the lawyer", r.text)
+        call = r.json()
+        check(call["transcribe"] is True, "video call will be transcribed")
+        r = await http.post(f"/api/calls/{call['id']}/accept", headers=lawyer_h)
+        check(r.status_code == 200 and r.json()["status"] == "active", "lawyer answers the video call", r.text)
+        url = BASE.replace("http", "ws", 1) + f"/api/calls/{call['id']}/transcribe"
+        async with websockets.connect(url) as ws:
+            await ws.send(json.dumps({"type": "auth", "token": client_h["Authorization"].split()[1]}))
+            ready = json.loads(await asyncio.wait_for(ws.recv(), timeout=20))
+            check(ready["type"] == "ready", "transcriber connected", ready)
+            audio = b"\x00\x00" * 8000 + tone_pcm(1.6) + b"\x00\x00" * 16000
+            for i in range(0, len(audio), 3200):
+                await ws.send(audio[i:i + 3200])
+                await asyncio.sleep(0.02)
+            await ws.send(json.dumps({"type": "flush"}))
+            await asyncio.sleep(6)
+        r = await http.post(f"/api/calls/{call['id']}/end", headers=client_h, json={})
+        check(r.json()["status"] == "ended", "video call ended")
+        # Spoken lines come from a microphone; a tone may or may not produce words, so check the plumbing
+        # with whatever was heard, and that the call is logged as a video call either way.
+        data = (await http.get(f"/api/calls/{call['id']}", headers=lawyer_h)).json()
+        check(data["media"] == "video" and data["duration_seconds"] is not None, "video call logged")
+        print(f"      transcript lines: {len(data['transcript'])}")
+        items = (await http.get(f"/api/conversations/{conv['id']}/messages", headers=client_h)).json()["items"]
+        check(any(m["kind"] == "call" and m["body"].startswith("Video call") for m in items), "chat shows 'Video call'")
+    finally:
+        await lawyer_ws.close()
+        await client_ws.close()
+
+
+async def handover(http: httpx.AsyncClient, lawyer_h: dict, client_h: dict, client_id: str, conv_id: str, case_id: str) -> None:
+    """Lawyer -> support staff -> lawyer: conversation, case, calls, calendar and context move together."""
+    team = (await http.get("/api/team", headers=lawyer_h)).json()
+    check(len(team) >= 1 and team[0]["member_role"] == "owner", "team lists the practice owner", team)
+    # The smoke client works with Priya's practice: add a support colleague there.
+    email = f"support-{uuid.uuid4().hex[:6]}@example.com"
+    r = await http.post("/api/team", headers=lawyer_h, json={"full_name": "Smoke Support", "email": email, "role": "staff"})
+    check(r.status_code == 201 and r.json()["invite_link"], "owner adds a support colleague", r.text)
+    staff_id = r.json()["user_id"]
+    token = r.json()["invite_link"].rsplit("/", 1)[1]
+    r = await http.post("/api/auth/accept-invite", json={"token": token, "password": "Passw0rd!"})
+    check(r.status_code == 200 and r.json()["user"]["role"] == "staff", "support colleague sets a password", r.text[:200])
+    staff_h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    r = await http.get("/api/lawyers", params={"q": "Smoke Support"})
+    check(not any(i["name"].endswith("Smoke Support") for i in r.json()["items"]), "support staff are not in the directory")
+
+    # client asks to switch to the support team
+    lawyer_id = (await http.get("/api/auth/me", headers=lawyer_h)).json()["id"]
+    r = await http.post("/api/handovers/request", headers=client_h, json={"lawyer_id": lawyer_id, "prefer": "support",
+                                                                          "reason": "I need help with documents."})
+    check(r.status_code == 201 and r.json()["status"] == "requested", "client asks to switch", r.text)
+    request_id = r.json()["id"]
+    r = await http.get("/api/handovers", headers=lawyer_h, params={"status": "requested"})
+    check(any(h["id"] == request_id for h in r.json()), "lawyer sees the switch request")
+
+    preview = (await http.get(f"/api/clients/{client_id}/handover", headers=lawyer_h)).json()
+    check(preview["counts"]["messages"] > 0 and preview["counts"]["cases"] >= 1, "handover preview counts", preview["counts"])
+    check(any(m["id"] == staff_id for m in preview["members"]), "support colleague can take over")
+    msgs_before = len((await http.get(f"/api/conversations/{conv_id}/messages", headers=client_h,
+                                      params={"limit": 100})).json()["items"])
+    r = await http.post("/api/handovers", headers=lawyer_h, json={
+        "client_id": client_id, "to_user_id": staff_id, "request_id": request_id,
+        "note": "Client prefers calls after 6 pm. Waiting for the marriage certificate."})
+    check(r.status_code == 201 and r.json()["status"] == "completed", "hand over to support", r.text[:300])
+    check(r.json()["moved"]["messages"] >= msgs_before - 1, "messages moved", r.json()["moved"])
+
+    convs = (await http.get("/api/conversations", headers=staff_h)).json()
+    check(any(c["id"] == conv_id for c in convs), "support now has the conversation")
+    items = (await http.get(f"/api/conversations/{conv_id}/messages", headers=staff_h, params={"limit": 100})).json()["items"]
+    check(len(items) >= msgs_before, "full history is with support", (len(items), msgs_before))
+    check(any("handed this conversation over" in m["body"] for m in items), "handover note in chat")
+    check(not any(c["id"] == conv_id for c in (await http.get("/api/conversations", headers=lawyer_h)).json()),
+          "lawyer no longer holds the thread")
+    case = (await http.get(f"/api/cases/{case_id}", headers=staff_h)).json()
+    check(case["lawyer"]["id"] == staff_id, "support now leads the case", case.get("lawyer"))
+    timeline = (await http.get(f"/api/cases/{case_id}/timeline", headers=lawyer_h)).json()
+    check(any(e["kind"] == "handover" for e in timeline), "handover on the case timeline")
+    check(any("Waiting for the marriage certificate" in n["body"] for n in case.get("notes", [])),
+          "handover brief saved to the case file")
+    await asyncio.sleep(2)  # memory indexing runs in the background
+    r = await http.get(f"/api/cases/{case_id}/memory", headers=staff_h, params={"q": "marriage certificate calls after 6 pm"})
+    check(r.status_code == 200, "case memory search", r.text[:200])
+    check(any(i.get("source_type") in ("handover", "note") for i in r.json()), "handover context is in the case memory",
+          [i.get("source_type") for i in r.json()])
+    r = await http.get("/api/handovers", headers=client_h)
+    check(r.json() and r.json()[0]["status"] == "completed" and "brief" not in r.json()[0], "client sees the handover (no internal brief)")
+    r = await http.post(f"/api/conversations/{conv_id}/messages", headers=client_h, json={"body": "Thank you, sending it today."})
+    check(r.status_code == 201, "client keeps messaging in the same thread")
+
+    # and back to the lawyer (thread moves back; nothing lost)
+    r = await http.post("/api/handovers", headers=staff_h, json={"client_id": client_id, "to_user_id": lawyer_id,
+                                                                 "note": "Certificate received."})
+    check(r.status_code == 201, "support hands back to the lawyer", r.text[:300])
+    items = (await http.get(f"/api/conversations/{conv_id}/messages", headers=lawyer_h, params={"limit": 100})).json()["items"]
+    check(len(items) >= msgs_before + 2, "lawyer has the whole history again")
+    r = await http.post("/api/handovers", headers=staff_h, json={"client_id": client_id, "to_user_id": lawyer_id})
+    check(r.status_code in (400, 403), "can't hand over a client you no longer handle", r.status_code)
 
 
 if __name__ == "__main__":

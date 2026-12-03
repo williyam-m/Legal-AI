@@ -46,12 +46,19 @@ try {
   const lc = await browser.newContext({ viewport: { width: 1360, height: 860 }, permissions: ['microphone'] })
   const l = await lc.newPage(); await watch(l, 'lawyer')
   await signIn(l, 'karthik.subramanian@demo.legalai.in')
-  for (const [path, name] of [['/lawyer', 'home'], ['/lawyer/requests', 'requests'], ['/lawyer/clients', 'clients'], ['/lawyer/cases', 'cases'], ['/lawyer/calendar', 'calendar'], ['/lawyer/messages', 'messages'], ['/lawyer/calls', 'calls'], ['/lawyer/documents', 'documents'], ['/lawyer/assistant', 'assistant'], ['/lawyer/assistant?tab=reminders', 'assistant-reminders'], ['/lawyer/assistant?tab=activity', 'assistant-activity'], ['/lawyer/guides', 'guides'], ['/lawyer/profile', 'profile'], ['/lawyer/drafts', 'drafts'], ['/lawyer/drafts/new', 'drafts-new'], ['/lawyer/review', 'review'], ['/lawyer/research', 'research']]) {
+  for (const [path, name] of [['/lawyer', 'home'], ['/lawyer/requests', 'requests'], ['/lawyer/clients', 'clients'], ['/lawyer/team', 'team'], ['/lawyer/cases', 'cases'], ['/lawyer/calendar', 'calendar'], ['/lawyer/messages', 'messages'], ['/lawyer/calls', 'calls'], ['/lawyer/documents', 'documents'], ['/lawyer/assistant', 'assistant'], ['/lawyer/assistant?tab=reminders', 'assistant-reminders'], ['/lawyer/assistant?tab=activity', 'assistant-activity'], ['/lawyer/guides', 'guides'], ['/lawyer/profile', 'profile'], ['/lawyer/drafts', 'drafts'], ['/lawyer/drafts/new', 'drafts-new'], ['/lawyer/review', 'review'], ['/lawyer/research', 'research']]) {
     await l.goto(BASE + path, { waitUntil: 'networkidle' }); await shot(l, `lawyer-${name}`)
   }
   await l.goto(`${BASE}/lawyer/cases`, { waitUntil: 'networkidle' }); await l.click('.card-link >> nth=0'); await l.waitForURL(/cases\/[0-9a-f-]{36}/); await shot(l, 'lawyer-case')
   for (const t of ['Hearings', 'Tasks', 'Documents', 'Notes', 'Timeline', 'Search']) { await l.click(`.tabs button:has-text("${t}")`); await shot(l, `lawyer-case-${t.toLowerCase()}`) }
   await l.goto(`${BASE}/lawyer/clients`, { waitUntil: 'networkidle' }); await l.click('tr.clickable >> nth=0'); await shot(l, 'lawyer-client')
+  // Handover: the dialog shows what moves and who can take over (support staff included); nothing is submitted.
+  await l.click('.page-head button:has-text("Hand over")'); await l.waitForSelector('.modal .pick-row', { timeout: 10000 })
+    .catch(() => problems.push('[lawyer] handover dialog lists no colleagues'))
+  if (!(await l.locator('.modal .pick-row:has-text("Support team")').count())) problems.push('[lawyer] handover dialog does not offer the support team')
+  await shot(l, 'lawyer-handover'); await l.click('.modal button:has-text("Cancel")')
+  if (!(await l.locator('.page-head button:has-text("Video")').count())) problems.push('[lawyer] client page has no video call button')
+  await l.goto(`${BASE}/lawyer/team?tab=history`, { waitUntil: 'networkidle' }); await l.click('.tabs button:has-text("Handover history")'); await shot(l, 'lawyer-team-history')
   // Calendar opens on the month view; the agenda is the second option. Only the copy button shares the private feed link.
   await l.goto(`${BASE}/lawyer/calendar`, { waitUntil: 'networkidle' })
   const views = await l.locator('.segmented button').allTextContents()
@@ -114,6 +121,17 @@ try {
   await c.goto(`${BASE}/client/cases`, { waitUntil: 'networkidle' }); await c.click('.card-link >> nth=0'); await shot(c, 'client-case')
   await c.goto(`${BASE}/client/lawyers`, { waitUntil: 'networkidle' }); await c.click('button:has-text("Book a meeting")'); await c.waitForSelector('.slot'); await shot(c, 'client-book')
   await cc.close()
+
+  // support staff: the same practice workspace, without a public directory profile
+  const sc = await browser.newContext({ viewport: { width: 1360, height: 860 } })
+  const st = await sc.newPage(); await watch(st, 'staff')
+  await signIn(st, 'meera.support@demo.legalai.in')
+  if (!st.url().includes('/lawyer')) problems.push(`[staff] signed in to ${st.url()}`)
+  for (const [path, name] of [['/lawyer', 'home'], ['/lawyer/clients', 'clients'], ['/lawyer/team', 'team'], ['/lawyer/messages', 'messages'], ['/lawyer/calls', 'calls'], ['/lawyer/account', 'account']]) {
+    await st.goto(BASE + path, { waitUntil: 'networkidle' }); await shot(st, `staff-${name}`)
+  }
+  if (await st.locator('.sidebar a[href="/lawyer/profile"]').count()) problems.push('[staff] sees the lawyer profile page in the menu')
+  await sc.close()
 
   // mobile
   const mc = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
