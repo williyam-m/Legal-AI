@@ -1,11 +1,13 @@
-"""Voice calls between lawyers and clients.
+"""Voice and video calls between the practice (lawyers and support staff) and clients.
 
-* Human calls are peer-to-peer WebRTC. This module only signals (offer/answer/ICE relayed over the
+* Human calls are peer-to-peer WebRTC (audio, or video with screen sharing). This module only signals (offer/answer/ICE relayed over the
   live socket) and hands out STUN/TURN servers; media never touches the server unless the browser
   falls back to the TURN relay.
 * When the lawyer is away, or doesn't pick up within their ring time, the lawyer's assistant takes
   the call: the client speaks, speech is transcribed, the assistant answers and the reply is spoken.
 * The outbound assistant also calls clients (hearing / appointment reminders).
+* Human calls are transcribed live (each browser streams its own microphone to calls/transcribe.py). When a
+  call ends, the transcript is summarised and saved to the case memory and the case timeline.
 """
 from __future__ import annotations
 
@@ -50,11 +52,19 @@ log = logging.getLogger(__name__)
 
 LIVE = ("ringing", "active")
 MAX_TURNS = 40
+MAX_HUMAN_LINES = 400
+MEDIA = ("audio", "video")
 CONFIRM_KINDS = ("hearing_reminder", "appointment_reminder")
 SUMMARY_PROMPT = (
     "Summarise this phone call between a client and an Indian law office in 2-3 short sentences for the "
     "lawyer: what the client wanted, what was agreed or done, and anything the lawyer must follow up. "
     "Plain English, no preamble."
+)
+HUMAN_SUMMARY_PROMPT = (
+    "Summarise this call between a client and their Indian law office for the case file, in 3-5 short bullet "
+    "points: what was discussed, decisions or advice given, documents or dates mentioned, and follow-ups "
+    "(who does what). Plain English, no preamble. Use only the transcript: attribute a statement only to "
+    "the person shown saying it, and never add advice or answers that nobody gave."
 )
 
 
@@ -152,6 +162,8 @@ def serialize(call: Call, viewer_id: uuid.UUID, people: dict[uuid.UUID, User], a
         "conversation_id": call.conversation_id,
         "direction": call.direction,
         "handled_by": call.handled_by,
+        "media": call.media or "audio",
+        "transcribe": bool(meta.get("transcribe")),
         "status": call.status,
         "incoming": call.caller_id != viewer_id,
         "caller_id": call.caller_id,
@@ -167,8 +179,8 @@ def serialize(call: Call, viewer_id: uuid.UUID, people: dict[uuid.UUID, User], a
         "ended_at": call.ended_at,
         "duration_seconds": call.duration_seconds,
         "end_reason": call.end_reason,
-        "summary": call.summary if viewer_id == call.lawyer_id else None,
-        "transcript": call.transcript if call.handled_by == "assistant" else [],
+        "summary": call.summary if viewer_id != call.client_id else None,
+        "transcript": call.transcript or [],
     }
 
 
@@ -207,12 +219,19 @@ def _assistant_should_answer(cfg: AssistantConfig, online: bool, availability: s
     return cfg.inbound_calls.mode == "always" or not online or availability in ("away", "busy")
 
 
+async def transcription_on(db: AsyncSession, call: Call) -> bool:
+    cfg = await get_config(db, call.lawyer_id)
+    return cfg.call_transcripts.enabled
+
+
 def _add_turn(call: Call, role: str, text: str) -> None:
     call.transcript = [*(call.transcript or []), {"role": role, "text": text, "at": now_utc().isoformat()}][-MAX_TURNS * 2:]
 
 
 # ---------------------------------------------------------------- lifecycle
-async def start_call(db: AsyncSession, principal: Any, conversation_id: uuid.UUID) -> Call:
+async def start_call(db: AsyncSession, principal: Any, conversation_id: uuid.UUID, media: str = "audio") -> Call:
+    if media not in MEDIA:
+        raise bad_request("Choose a voice or video call.")
     conv = await get_conversation_for(db, principal, conversation_id)
     callee_id = other_party(conv, principal.id)
     if await _busy(db, [principal.id]):
@@ -221,7 +240,7 @@ async def start_call(db: AsyncSession, principal: Any, conversation_id: uuid.UUI
     call = Call(
         tenant_id=conv.tenant_id, conversation_id=conv.id, lawyer_id=conv.lawyer_id, client_id=conv.client_id,
         caller_id=principal.id, direction="client_to_lawyer" if caller_is_client else "lawyer_to_client",
-        handled_by="human", status="ringing", transcript=[], meta={},
+        handled_by="human", media=media, status="ringing", transcript=[], meta={},
     )
     callee = await db.get(User, callee_id)
     if caller_is_client:
@@ -232,19 +251,21 @@ async def start_call(db: AsyncSession, principal: Any, conversation_id: uuid.UUI
         call.meta = {
             "assistant_name": cfg.persona.name, "fallback": fallback,
             "ring_seconds": cfg.inbound_calls.ring_seconds if fallback else settings.call_ring_seconds,
+            "transcribe": cfg.call_transcripts.enabled,
         }
         if _assistant_should_answer(cfg, online, availability) or await _busy(db, [callee_id]):
             if not fallback:
-                raise AppError(409, "unavailable", f"{display_name(callee.full_name, 'lawyer')} can't take calls right "
+                raise AppError(409, "unavailable", f"{display_name(callee.full_name, callee.role)} can't take calls right "
                                                    "now. Send a message and they'll get back to you.")
-            call.handled_by, call.status, call.answered_at = "assistant", "active", now_utc()
+            call.handled_by, call.status, call.answered_at, call.media = "assistant", "active", now_utc(), "audio"
     else:
         if not await is_online(callee_id):
             raise AppError(409, "offline", f"{callee.full_name} isn't online right now. Send a message, or ask your "
                                            "assistant to call them later.")
         if await _busy(db, [callee_id]):
             raise AppError(409, "busy", f"{callee.full_name} is on another call. Please try again shortly.")
-        call.meta = {"ring_seconds": settings.call_ring_seconds}
+        cfg = await get_config(db, conv.lawyer_id)
+        call.meta = {"ring_seconds": settings.call_ring_seconds, "transcribe": cfg.call_transcripts.enabled}
     db.add(call)
     await db.flush()
     _cache_parties(db, call)
@@ -288,7 +309,7 @@ async def accept(db: AsyncSession, principal: Any, call_id: uuid.UUID) -> Call:
 
 async def _to_assistant(db: AsyncSession, call: Call, reason: str) -> None:
     """The lawyer didn't pick up (or declined): the assistant takes the client's call."""
-    call.handled_by, call.status, call.answered_at = "assistant", "active", now_utc()
+    call.handled_by, call.status, call.answered_at, call.media = "assistant", "active", now_utc(), "audio"
     call.meta = {**(call.meta or {}), "fallback_reason": reason}
     await db.flush()
     client = await db.get(User, call.client_id)
@@ -365,6 +386,9 @@ async def finish(db: AsyncSession, call: Call, status: str, reason: str) -> None
                      tenant_id=call.tenant_id)
     if call.handled_by == "assistant" and len(call.transcript or []) > 1:
         enqueue_after_commit(db, "summarize_call", str(call.id))
+    elif call.handled_by == "human" and status == "ended" and (call.meta or {}).get("transcribe"):
+        # Give the last spoken lines a moment to arrive from both browsers.
+        enqueue_after_commit(db, "summarize_call", str(call.id), defer_seconds=settings.call_summary_delay_seconds)
 
 
 def _minutes(seconds: int | None) -> str:
@@ -382,10 +406,11 @@ async def _post_call_message(db: AsyncSession, call: Call) -> None:
         return
     name = (call.meta or {}).get("assistant_name") or "Assistant"
     if call.status == "ended":
+        kind = "Video call" if call.media == "video" else "Voice call"
         label = (f"Call answered by {name} · {_minutes(call.duration_seconds)}" if call.handled_by == "assistant"
                  and call.direction != "assistant_outbound" else
                  f"Reminder call from {name} · {_minutes(call.duration_seconds)}" if call.direction == "assistant_outbound"
-                 else f"Voice call · {_minutes(call.duration_seconds)}")
+                 else f"{kind} · {_minutes(call.duration_seconds)}")
     elif call.direction == "assistant_outbound":
         label = f"Missed reminder call from {name}"
     elif call.status == "declined":
@@ -394,15 +419,27 @@ async def _post_call_message(db: AsyncSession, call: Call) -> None:
         label = "Missed call"
     await post_message(
         db, conv, sender=None, sender_type="system", kind="call", body=label, call_id=call.id,
-        meta={"call_status": call.status, "call_seconds": call.duration_seconds, "handled_by": call.handled_by},
+        meta={"call_status": call.status, "call_seconds": call.duration_seconds, "handled_by": call.handled_by,
+              "call_media": call.media},
     )
+
+
+def _speaker(turn: dict[str, Any]) -> str:
+    if turn.get("name"):
+        return f"{turn['name']} ({'client' if turn.get('role') == 'client' else 'office'})"
+    return "Client" if turn.get("role") == "client" else "Assistant"
 
 
 async def summarize(db: AsyncSession, call_id: uuid.UUID) -> None:
     call = await db.get(Call, call_id)
-    if call is None or not call.transcript:
+    if call is None:
         return
-    lines = [f"{'Client' if t.get('role') == 'client' else 'Assistant'}: {t.get('text', '')}" for t in call.transcript]
+    if call.handled_by == "human":
+        await _save_human_call(db, call)
+        return
+    if not call.transcript:
+        return
+    lines = [f"{_speaker(t)}: {t.get('text', '')}" for t in call.transcript]
     text = "\n".join(lines)[-6000:]
     summary = await llm.complete([("system", SUMMARY_PROMPT), ("human", text)], temperature=0.2, max_tokens=180)
     if not summary:
@@ -418,6 +455,35 @@ async def summarize(db: AsyncSession, call_id: uuid.UUID) -> None:
         summary=f"{'Called' if action == 'outbound_call' else 'Answered a call from'} {client.full_name}: {clip(call.summary, 300)}",
         client_id=call.client_id, conversation_id=call.conversation_id, call_id=call.id,
     )
+
+
+async def _save_human_call(db: AsyncSession, call: Call) -> None:
+    """Summarise a person-to-person call and file the transcript in the case memory and timeline."""
+    from app.modules.cases.models import Case
+    from app.modules.cases.service import add_event
+
+    transcript = call.transcript or []
+    if not transcript:
+        return
+    text = "\n".join(f"{_speaker(t)}: {t.get('text', '')}" for t in transcript)[-9000:]
+    summary = await llm.complete([("system", HUMAN_SUMMARY_PROMPT), ("human", text)], temperature=0.2, max_tokens=260)
+    if not summary:
+        client_lines = [t.get("text", "") for t in transcript if t.get("role") == "client"]
+        summary = "Client said: " + clip(" / ".join(client_lines), 500) if client_lines else clip(
+            " / ".join(t.get("text", "") for t in transcript), 500)
+    call.summary = clip(summary, 2000)
+    await db.flush()
+    await memory.index_source(db, "call", call.id)
+    conv = await db.get(Conversation, call.conversation_id) if call.conversation_id else None
+    case = await db.get(Case, conv.case_id) if conv and conv.case_id else None
+    if case is not None and not (call.meta or {}).get("filed"):
+        kind = "Video call" if call.media == "video" else "Call"
+        await add_event(
+            db, case, "call_transcript", f"{kind} transcript saved ({_minutes(call.duration_seconds)})",
+            detail=call.summary, visibility="internal", actor_type="system", ref_type="call", ref_id=call.id,
+        )
+        call.meta = {**(call.meta or {}), "filed": True}
+    publish_after_commit(db, [call.lawyer_id], "call.summarized", {"id": str(call.id)})
 
 
 # ---------------------------------------------------------------- assistant-handled calls
@@ -442,7 +508,7 @@ async def _assistant_call(db: AsyncSession, principal: Any, call_id: uuid.UUID) 
 def _outbound_opening(call: Call, client: User, lawyer: User, cfg: AssistantConfig) -> str:
     script = (call.meta or {}).get("script") or ""
     opener = f"Hello {first_name(client.full_name)}, this is {cfg.persona.name} calling from " \
-             f"{display_name(lawyer.full_name, 'lawyer')}'s office."
+             f"{display_name(lawyer.full_name, lawyer.role)}'s office."
     if (call.meta or {}).get("purpose") in CONFIRM_KINDS:
         return f"{opener} {script} Will you be able to make it?"
     return f"{opener} {script} Do you have any questions?"
@@ -474,7 +540,7 @@ async def _confirm_reply(db: AsyncSession, call: Call, client: User, lawyer: Use
     """Outbound reminder: handle the client's yes/no to 'will you be able to make it?'."""
     if not (call.meta or {}).get("awaiting_confirm"):
         return None
-    lawyer_name = display_name(lawyer.full_name, "lawyer")
+    lawyer_name = display_name(lawyer.full_name, lawyer.role)
     outreach = await db.get(Outreach, call.outreach_id) if call.outreach_id else None
     if when_mod.is_yes(text):
         call.meta = {**call.meta, "awaiting_confirm": False, "confirmed": True}
@@ -526,7 +592,7 @@ async def _respond_turn(
     db: AsyncSession, call: Call, lawyer: User, client: User, cfg: AssistantConfig, said: str, language: str | None
 ) -> dict[str, Any]:
     if len(call.transcript or []) >= MAX_TURNS * 2:
-        reply = f"I've noted everything for {display_name(lawyer.full_name, 'lawyer')}. Thank you for calling, goodbye!"
+        reply = f"I've noted everything for {display_name(lawyer.full_name, lawyer.role)}. Thank you for calling, goodbye!"
         _add_turn(call, "client", said)
         _add_turn(call, "assistant", reply)
         await finish(db, call, "ended", "assistant_ended")

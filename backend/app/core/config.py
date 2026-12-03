@@ -67,6 +67,7 @@ class Settings(BaseSettings):
     metered_domain: str = ""
     metered_api_key: str = ""
     call_ring_seconds: int = 30
+    call_summary_delay_seconds: int = 20  # wait for the last transcript lines before summarising a call
 
     # --- integrations ---
     google_client_id: str = ""

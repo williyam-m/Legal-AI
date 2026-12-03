@@ -61,6 +61,11 @@ class InboundCalls(_Model):
     ring_seconds: int = Field(default=25, ge=10, le=60)
 
 
+class CallTranscripts(_Model):
+    # Transcribe calls between people (voice and video) and save them to the case memory.
+    enabled: bool = True
+
+
 class Capabilities(_Model):
     share_case_updates: bool = True
     share_hearing_dates: bool = True
@@ -157,6 +162,7 @@ class AssistantConfig(_Model):
     enabled: bool = True
     inbound_chat: InboundChat = Field(default_factory=InboundChat)
     inbound_calls: InboundCalls = Field(default_factory=InboundCalls)
+    call_transcripts: CallTranscripts = Field(default_factory=CallTranscripts)
     capabilities: Capabilities = Field(default_factory=Capabilities)
     office_hours: OfficeHours = Field(default_factory=OfficeHours)
     appointments: Appointments = Field(default_factory=Appointments)

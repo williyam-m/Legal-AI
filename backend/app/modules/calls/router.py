@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, File, Form, Query, UploadFile, WebSocket
 from pydantic import BaseModel, Field
@@ -17,6 +18,7 @@ MAX_AUDIO = 6 * 1024 * 1024
 
 class StartCall(BaseModel):
     conversation_id: uuid.UUID
+    media: Literal["audio", "video"] = "audio"
 
 
 class EndCall(BaseModel):
@@ -37,7 +39,7 @@ async def history(principal: CurrentUser, db: DB, limit: int = Query(default=50,
 @router.post("", status_code=201)
 async def start(body: StartCall, principal: CurrentUser, db: DB) -> dict:
     await hit(f"call:{principal.id}", 20, 600)
-    call = await service.start_call(db, principal, body.conversation_id)
+    call = await service.start_call(db, principal, body.conversation_id, body.media)
     await commit(db)
     return await service.payload(db, call, principal.id)
 
@@ -87,6 +89,14 @@ async def assistant_start(call_id: uuid.UUID, principal: CurrentUser, db: DB) ->
 async def live_call(ws: WebSocket, call_id: uuid.UUID) -> None:
     """Live voice with the assistant: streamed speech in, live captions and spoken replies out."""
     from app.modules.calls.live import handle
+
+    await handle(ws, call_id)
+
+
+@router.websocket("/{call_id}/transcribe")
+async def transcribe_call(ws: WebSocket, call_id: uuid.UUID) -> None:
+    """Live transcript of a call between people: each side streams its own microphone."""
+    from app.modules.calls.transcribe import handle
 
     await handle(ws, call_id)
 
