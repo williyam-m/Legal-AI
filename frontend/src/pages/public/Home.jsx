@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import {
   ArrowRight, BadgeCheck, Bell, BookOpen, Bot, Briefcase, CalendarCheck, Check, FileSearch, Handshake, Languages,
-  Lock, MapPin, MessageSquare, Phone, Scale, Search, ShieldCheck, Smile, Users, Video,
+  Lock, MapPin, MessageSquare, Phone, Scale, Search, ShieldCheck, Smile, Users,
 } from 'lucide-react'
 import { useScrollScenes } from '../../lib/scroll'
 import { CtaBand, FeatureGrid, Points, Rail, ScrollHero, ScrubHead, ScrubText, Ticker, Tilt } from '../../components/landing/Motion'
@@ -15,9 +15,9 @@ const FEATURES = [
   [MapPin, 'Lawyers in your district', 'Search any state and district in the country. Filter by area of law, language, experience and fees.'],
   [Briefcase, 'Every stage, explained', 'See each step of your matter - from filing to judgment - with a plain-language note on what happens next.'],
   [CalendarCheck, 'Never miss a date', 'Hearings and appointments land in your calendar, with reminders by message or a quick phone call.'],
-  [MessageSquare, 'Chat, voice notes & calls', 'Talk to your lawyer in the app. Send a voice note in Tamil or Hindi - it is transcribed automatically.'],
-  [Video, 'Video calls & screen sharing', 'See your lawyer face to face and go through documents on screen. Every call is transcribed and saved to your case.'],
+  [MessageSquare, 'Chat, voice notes & video calls', 'Message your lawyer, send a voice note in Tamil or Hindi (written out for you), or call - by voice or video, with screen sharing to go through documents together. Every call is transcribed and saved to your case.'],
   [Users, 'Switch without starting over', 'Move to another lawyer or the support team in the same office - your messages, documents and calls go with you.'],
+  [Lock, 'Encrypted & private', 'Messages, documents, voice notes, call transcripts and case notes are encrypted when stored, and calls are encrypted in transit.'],
   [FileSearch, 'Documents that read themselves', 'Upload an FIR, a court order or a notice. Key dates, case numbers and amounts are picked out for you.'],
   [BookOpen, 'Know your rights', 'Short, practical guides on Indian law, and an assistant to answer your questions in your language.'],
 ]
@@ -35,7 +35,7 @@ export default function Home() {
     <div className="landing">
       <ScrollHero
         variant="scales"
-        eyebrow={<><b>New</b>Video calls with screen sharing and live transcripts, saved to your case</>}
+        eyebrow={<><b>New</b>13 Indian languages, including Tamil, English, Hindi, etc.</>}
         title={<>Legal help that <span className="serif">actually</span> keeps you in the loop.</>}
         lede="Find a trusted advocate in your district, then follow your matter from the first consultation to the final order - hearings, documents, reminders and answers, all in one place."
         actions={<>
@@ -46,7 +46,7 @@ export default function Home() {
           <span><MapPin />Every state & district</span>
           <span><BadgeCheck />Bar-enrolled advocates</span>
           <span><Languages />13 Indian languages</span>
-          <span><Lock />Private & secure</span>
+          <span><Lock />Encrypted & private</span>
         </>}
         captions={['Verified advocates', 'Hearing reminders', 'Case updates', 'Answers in your language']}
         outro={<>Balanced, clear and <span className="serif">always on your side.</span></>}

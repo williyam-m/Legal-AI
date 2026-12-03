@@ -13,7 +13,7 @@ const FAQ = [
   ['How are reminders sent?', 'By in-app message or an automated phone call in the app, at the times you choose (for example 48 hours and 3 hours before a hearing). Quiet hours are respected.'],
   ['Can my support staff work with clients too?', 'Yes. Add lawyers and support staff to your practice, then hand a client to a colleague in one step. The conversation, call history, cases, documents, calendar entries and reminders move together, with a handover brief in the case file. Clients can ask to switch as well.'],
   ['Are calls recorded?', 'Calls stay peer-to-peer. When transcripts are on, each side’s speech is written out live, and the transcript and a summary are saved to the case memory. Both sides see that the call is being transcribed, and you can turn it off.'],
-  ['Is client data safe?', 'Each practice is fully separated. Documents are private by default, files are served through short-lived links, and every action the assistant takes is logged for you.'],
+  ['Is client data safe?', 'Each practice is fully separated. Messages, documents, voice notes, call transcripts, notes and drafts are encrypted at rest (AES-256-GCM), calls are encrypted in transit (WebRTC DTLS-SRTP), files are served through short-lived links, and every action the assistant takes is logged for you.'],
 ]
 
 const SETUP = [
@@ -117,7 +117,7 @@ export default function ForLawyers() {
             [FileSearch, 'Smart documents', 'Scans in English and Tamil are read for you. Case numbers, CNR, sections and next dates are picked out.'],
             [CalendarSync, 'Calendar & Google sync', 'Hearings, appointments and busy blocks in one view, synced both ways with Google Calendar.'],
             [Users, 'Client portal included', 'Clients see their stages, hearings and to-dos - so they call you less and trust you more.'],
-            [Video, 'Video calls & screen sharing', 'Meet clients face to face and walk them through a draft on screen. Live captions, and a transcript saved to the case.'],
+            [Video, 'Video calls & screen sharing', 'Meet clients face to face and walk them through a draft on screen. Movable live captions, minimise or pop out to picture-in-picture, and an encrypted transcript saved to the case.'],
             [ArrowRightLeft, 'Team handovers', 'Hand a client to a colleague or the support team with every message, call, document and case attached.'],
           ]} />
         </div>
