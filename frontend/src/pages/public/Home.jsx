@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import {
   ArrowRight, BadgeCheck, Bell, BookOpen, Bot, Briefcase, CalendarCheck, Check, FileSearch, Handshake, Languages,
-  Lock, MapPin, MessageSquare, Phone, Scale, Search, ShieldCheck, Smile,
+  Lock, MapPin, MessageSquare, Phone, Scale, Search, ShieldCheck, Smile, Users, Video,
 } from 'lucide-react'
 import { useScrollScenes } from '../../lib/scroll'
 import { CtaBand, FeatureGrid, Points, Rail, ScrollHero, ScrubHead, ScrubText, Ticker, Tilt } from '../../components/landing/Motion'
@@ -16,6 +16,8 @@ const FEATURES = [
   [Briefcase, 'Every stage, explained', 'See each step of your matter - from filing to judgment - with a plain-language note on what happens next.'],
   [CalendarCheck, 'Never miss a date', 'Hearings and appointments land in your calendar, with reminders by message or a quick phone call.'],
   [MessageSquare, 'Chat, voice notes & calls', 'Talk to your lawyer in the app. Send a voice note in Tamil or Hindi - it is transcribed automatically.'],
+  [Video, 'Video calls & screen sharing', 'See your lawyer face to face and go through documents on screen. Every call is transcribed and saved to your case.'],
+  [Users, 'Switch without starting over', 'Move to another lawyer or the support team in the same office - your messages, documents and calls go with you.'],
   [FileSearch, 'Documents that read themselves', 'Upload an FIR, a court order or a notice. Key dates, case numbers and amounts are picked out for you.'],
   [BookOpen, 'Know your rights', 'Short, practical guides on Indian law, and an assistant to answer your questions in your language.'],
 ]
@@ -33,7 +35,7 @@ export default function Home() {
     <div className="landing">
       <ScrollHero
         variant="scales"
-        eyebrow={<><b>New</b>Your lawyer's assistant now answers calls in Tamil, Hindi and English</>}
+        eyebrow={<><b>New</b>Video calls with screen sharing and live transcripts, saved to your case</>}
         title={<>Legal help that <span className="serif">actually</span> keeps you in the loop.</>}
         lede="Find a trusted advocate in your district, then follow your matter from the first consultation to the final order - hearings, documents, reminders and answers, all in one place."
         actions={<>
@@ -65,7 +67,7 @@ export default function Home() {
               <p className="muted">Find the right advocate, understand your options in plain language, and never miss a hearing again.</p>
               <ul>
                 <li><Check />Search by district, area of law and language</li>
-                <li><Check />Chat, call and share documents securely</li>
+                <li><Check />Chat, voice or video call, and share documents securely</li>
                 <li><Check />See exactly where your case stands</li>
                 <li><Check />Reminders before every hearing</li>
               </ul>
@@ -77,6 +79,7 @@ export default function Home() {
               <p className="muted">Clients, cases, hearings and calendar in one workspace - with an assistant that covers for you when you're in court.</p>
               <ul>
                 <li><Check />Your assistant answers chats & calls</li>
+                <li><Check />Hand clients to your team with full context</li>
                 <li><Check />Automatic hearing & deadline reminders</li>
                 <li><Check />Case memory that never forgets a detail</li>
                 <li><Check />Google Calendar sync</li>

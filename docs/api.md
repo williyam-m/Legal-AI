@@ -90,13 +90,14 @@ Base path: `/api`. Interactive schema at `/api/docs` (disabled when `APP_ENV=pro
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/calls/ice` | STUN/TURN servers with short-lived TURN credentials |
-| GET / POST | `/calls` | Call log / start a call `{conversation_id}`. Client→lawyer goes straight to the assistant if the lawyer is away or busy |
+| GET / POST | `/calls` | Call log / start a call `{conversation_id, media: audio\|video}`. Client→lawyer goes straight to the assistant if the lawyer is away or busy. Calls include `media` and `transcribe` |
 | GET | `/calls/{id}` | |
 | POST | `/calls/{id}/accept\|decline\|end` | |
 | POST | `/calls/{id}/assistant` | Caller hands over to the assistant while ringing |
 | POST | `/calls/{id}/assistant/start` | Opening line `{reply, language, audio (base64 WAV)}` |
 | POST | `/calls/{id}/assistant/turn` | multipart `file` (speech) or `text` → `{heard, reply, language, end_call, audio}` |
 | WS | `/calls/{id}/live` | Live voice with the assistant (see below) |
+| WS | `/calls/{id}/transcribe` | Live transcript of a call between people (see below) |
 
 ### Live call WebSocket (`/api/calls/{id}/live`)
 1. Send `{"type":"auth","token"}` within 10 s. Only the client of an active assistant-handled call may connect (close codes: 4401 auth, 4403 not allowed, 4409 call over, 4429 rate limited).
@@ -105,6 +106,24 @@ Base path: `/api`. Interactive schema at `/api/docs` (disabled when `APP_ENV=pro
 Client → server: binary frames of 16 kHz mono 16-bit little-endian PCM (any size up to 64 KB); `text {text}` (typed line); `flush` (finished speaking); `playback {playing}` (whether the reply is audible); `interrupt`; `ping`.
 
 Server → client: `speech {on, utt}`, `partial {text, utt}` (live caption), `final {text, utt, language}`, `status {state: listening|transcribing|thinking}`, `reply {text, language, gen, end_call}`, `audio {gen, seq, data (base64 WAV or null → use browser speech), text, language, last}`, `interrupt` (stop playback), `ended`, `error {message}`, `pong`.
+
+### Call transcript WebSocket (`/api/calls/{id}/transcribe`)
+Each participant of a ringing/active person-to-person call streams **their own** microphone. Send `{"type":"auth","token"}` first (close codes: 4401 auth, 4403 not a party / transcripts off, 4409 call over, 4429 rate limited), then binary 16 kHz mono PCM16 frames; `{"type":"flush"}` ends the current utterance. The server replies `ready`, and each transcribed line is saved to the call and sent to both parties as the realtime event `call.caption {call_id, role, name, speaker_id, text, language, at}`. After the call, `call.summarized {id}` is sent once the summary is saved to case memory.
+
+WebRTC signalling over `/api/ws` also carries `{"type":"media", "video", "screen"}` so each side knows whether the other's camera or screen is on.
+
+## Team & handovers
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET | `/team` | practice | Members with role label, online state, client count |
+| POST | `/team` | owner | `{full_name, email, phone?, role: staff\|lawyer}` → `{user_id, invite_link?}` |
+| GET | `/clients/{id}/handover` | practice | Current handler, counts of what would move, colleagues who can take over, history, `can_hand_over` |
+| GET | `/handovers?status=&client_id=` | any | Practice: requests and handovers (with note, summary, brief, moved counts). Client: their own requests and completed handovers (no internal brief) |
+| POST | `/handovers` | handler or owner | `{client_id, to_user_id, note?, request_id?}` moves conversation, engagements, cases, calls, calendar, reminders; saves the brief to case notes, timeline and memory. 409 `call_in_progress` during a live call |
+| POST | `/handovers/request` | client | `{lawyer_id, prefer: any\|lawyer\|support, reason?}` |
+| POST | `/handovers/{id}/cancel` | client or practice | Withdraw / decline a pending request `{reason?}` |
+
+Realtime: `handover.updated {id, client_id, status, conversation_id?}` to the client, the previous and the new handler.
 
 ## Drafting
 | Method | Path | Who | Notes |

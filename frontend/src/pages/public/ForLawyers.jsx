@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import {
   ArrowRight, BellRing, Bot, Brain, Briefcase, CalendarSync, ClipboardList, FileSearch, Gavel, Inbox, PhoneIncoming,
-  PhoneOutgoing, Settings2, ShieldCheck, Sparkles, UserRoundPlus, Users,
+  PhoneOutgoing, Settings2, ShieldCheck, Sparkles, UserRoundPlus, Users, ArrowRightLeft, Video,
 } from 'lucide-react'
 import { useScrollScenes } from '../../lib/scroll'
 import { CtaBand, FeatureGrid, Points, Rail, ScrollHero, ScrubHead, ScrubText, Tilt } from '../../components/landing/Motion'
@@ -11,6 +11,8 @@ const FAQ = [
   ['Will it give legal advice to my clients?', 'No. It shares facts from your records and general legal information, and passes anything that needs your judgement to you as a task.'],
   ['Does it work with Google Calendar?', 'Yes. Connect your Google account to copy hearings and appointments to Google, and block busy times from Google so the assistant never double-books you. You can also subscribe from any calendar app.'],
   ['How are reminders sent?', 'By in-app message or an automated phone call in the app, at the times you choose (for example 48 hours and 3 hours before a hearing). Quiet hours are respected.'],
+  ['Can my support staff work with clients too?', 'Yes. Add lawyers and support staff to your practice, then hand a client to a colleague in one step. The conversation, call history, cases, documents, calendar entries and reminders move together, with a handover brief in the case file. Clients can ask to switch as well.'],
+  ['Are calls recorded?', 'Calls stay peer-to-peer. When transcripts are on, each side’s speech is written out live, and the transcript and a summary are saved to the case memory. Both sides see that the call is being transcribed, and you can turn it off.'],
   ['Is client data safe?', 'Each practice is fully separated. Documents are private by default, files are served through short-lived links, and every action the assistant takes is logged for you.'],
 ]
 
@@ -115,6 +117,8 @@ export default function ForLawyers() {
             [FileSearch, 'Smart documents', 'Scans in English and Tamil are read for you. Case numbers, CNR, sections and next dates are picked out.'],
             [CalendarSync, 'Calendar & Google sync', 'Hearings, appointments and busy blocks in one view, synced both ways with Google Calendar.'],
             [Users, 'Client portal included', 'Clients see their stages, hearings and to-dos - so they call you less and trust you more.'],
+            [Video, 'Video calls & screen sharing', 'Meet clients face to face and walk them through a draft on screen. Live captions, and a transcript saved to the case.'],
+            [ArrowRightLeft, 'Team handovers', 'Hand a client to a colleague or the support team with every message, call, document and case attached.'],
           ]} />
         </div>
       </section>

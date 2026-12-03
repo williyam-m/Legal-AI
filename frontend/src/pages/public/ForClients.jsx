@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import {
   ArrowRight, BellRing, BookOpen, CalendarCheck, FileUp, Gavel, Languages, MapPin, MessageSquare, Mic, Search,
-  ShieldCheck, UserCheck,
+  ShieldCheck, UserCheck, Users, Video,
 } from 'lucide-react'
 import { useScrollScenes } from '../../lib/scroll'
 import { CtaBand, FeatureGrid, Points, Rail, ScrollHero, ScrubHead, ScrubText, Tilt } from '../../components/landing/Motion'
@@ -11,6 +11,7 @@ const FAQ = [
   ['How do I know a lawyer is genuine?', 'Every profile shows the State Bar Council and enrolment details. Verified profiles carry a check mark. You can also read reviews from other clients.'],
   ['Can I talk in Tamil or Hindi?', 'Yes. You can type or send voice notes in your language, and the assistant replies in the same language. Lawyers list the languages they speak.'],
   ['What if my lawyer is in court when I call?', "Their assistant answers. It can tell you your next hearing, book a time to talk, or pass on an urgent message - and the lawyer sees everything."],
+  ['Can I move to someone else in the office?', 'Yes. From My lawyers choose “Ask to switch” - to another lawyer or the support team. Everything you shared moves with you, so you never have to explain your case again.'],
   ['Is my information private?', 'Your messages, documents and case details are only visible to you and the lawyers you work with. Aadhaar numbers in uploaded documents are masked automatically.'],
   ['Is this legal advice?', 'Guides and assistant answers give general information about Indian law. For advice about your own situation, always speak to your lawyer.'],
 ]
@@ -92,6 +93,8 @@ export default function ForClients() {
               <Points items={[
                 [MessageSquare, 'Chat & voice notes', 'Speak in your own language - voice notes are written out for your lawyer.'],
                 [CalendarCheck, 'Book a meeting', 'Pick a free slot for a phone call, video call or office visit.'],
+                [Video, 'Video calls in the app', 'See your lawyer, share your screen, and get a written record of the call in your case.'],
+                [Users, 'One history, whoever helps you', 'Switch to another lawyer or the support team - your messages and documents go with you.'],
                 [FileUp, 'Share documents safely', 'Upload FIRs, notices or agreements. Important dates are picked out automatically.'],
               ]} />
             </div>

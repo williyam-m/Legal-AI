@@ -26,7 +26,7 @@ users ── calendar_connections (Google tokens, feed token)
 ### Identity & tenancy
 | Table | Key columns |
 |---|---|
-| `users` | `email` (unique), `phone`, `password_hash` (argon2id), `full_name`, `role` (client\|lawyer\|admin), `preferred_language`, `state`, `district`, `is_active`, `is_demo`, `must_change_password` (invited), `last_seen_at` |
+| `users` | `email` (unique), `phone`, `password_hash` (argon2id), `full_name`, `role` (client\|lawyer\|staff\|admin; staff = support team in a practice), `preferred_language`, `state`, `district`, `is_active`, `is_demo`, `must_change_password` (invited), `last_seen_at` |
 | `refresh_tokens` | `user_id`, `token_hash` (sha256, unique), `family_id` (rotation chain), `expires_at`, `revoked_at`, `user_agent` |
 | `tenants` | Practice: `name`, `slug` (unique), `kind` (solo\|firm), `state`, `district`, `address`, `phone`, `email` |
 | `tenant_members` | `tenant_id`, `user_id` (unique pair), `role` (owner\|associate\|staff) |
@@ -53,7 +53,8 @@ users ── calendar_connections (Google tokens, feed token)
 | `conversations` | One per (tenant, lawyer, client), unique. `case_id`, `assistant_mode` (auto\|on\|off), `assistant_state` JSONB (assistant's short-term memory: pending offers, confirmations), `last_message_at`, `last_message_preview` |
 | `conversation_participants` | PK (`conversation_id`, `user_id`), `last_read_at` (read receipts, unread counts) |
 | `messages` | `conversation_id`, `sender_id?`, `sender_type` (client\|lawyer\|assistant\|system), `kind` (text\|voice\|document\|call\|system), `body`, `audio_path`, `audio_seconds`, `document_id`, `call_id`, `meta` JSONB |
-| `calls` | `conversation_id`, `lawyer_id`, `client_id`, `caller_id`, `direction` (client_to_lawyer\|lawyer_to_client\|assistant_outbound), `handled_by` (human\|assistant), `status` (ringing\|active\|ended\|missed\|declined\|no_answer\|failed), `answered_at`, `ended_at`, `duration_seconds`, `end_reason`, `transcript` JSONB, `summary`, `outreach_id`, `meta` |
+| `calls` | `conversation_id`, `lawyer_id`, `client_id`, `caller_id`, `direction` (client_to_lawyer\|lawyer_to_client\|assistant_outbound), `handled_by` (human\|assistant), `media` (audio\|video), `status` (ringing\|active\|ended\|missed\|declined\|no_answer\|failed), `answered_at`, `ended_at`, `duration_seconds`, `end_reason`, `transcript` JSONB (assistant turns, or live lines `{role, name, speaker_id, text, language, at}` for calls between people), `summary`, `outreach_id`, `meta` |
+| `handovers` | `tenant_id`, `client_id`, `from_user_id`, `to_user_id`, `requested_by`, `performed_by`, `status` (requested\|completed\|cancelled), `reason`, `note`, `brief` (assembled context), `summary` (model-written handover note), `moved` JSONB (counts, client preference), `completed_at`. Indexed into `memory_items` as `source_type = handover` |
 | `notifications` | `user_id`, `kind`, `title`, `body`, `link`, `priority`, `read_at` |
 
 ### Documents & memory

@@ -19,7 +19,7 @@
 * **Timeline**: every significant event, filtered by visibility for clients.
 
 ## 4. Case-specific memory
-* Every message, note, hearing, timeline event, ready document and assistant-handled call transcript is chunked and stored in `memory_items` (job `index_memory`) with an embedding and a full-text vector.
+* Every message, note, hearing, timeline event, ready document, call transcript (assistant-handled and person-to-person voice/video) and handover brief is chunked and stored in `memory_items` (job `index_memory`) with an embedding and a full-text vector.
 * Retrieval (`memory.search`) is hybrid: cosine similarity (HNSW) + full-text rank, fused by reciprocal rank; always scoped to the practice and to the case/client, and to client-visible items for clients.
 * A rolling **case brief** (`case_memories`) is regenerated in the background (debounced) whenever the case changes; the lawyer version includes risks, the client version is plain-language. If the model is unavailable a rule-based brief is used.
 * Lawyers can search a case's memory directly; the assistant and the chat bar use it to answer questions.
@@ -97,8 +97,25 @@ Upload (PDF, images, Word, text; 20 MB; type checked by content) → background 
 ## 12. Calendar
 Lawyer calendar (opens on the month view, with an agenda view) with hearings, appointments, meetings, deadlines and busy blocks; clients see their hearings and appointments. Free-slot computation honours office hours, buffers, notice period, horizon and busy events (including Google busy times). Integrations: a private **ICS subscription feed** (works with Google/Apple/Outlook; the link is copied with a button and never shown on screen) and optional **Google Calendar sync**: events are pushed to Google, and Google events are imported as busy blocks (requires `GOOGLE_CLIENT_ID/SECRET`).
 
-## 13. Calls (people)
-WebRTC audio between lawyer and client. Signalling (offer/answer/ICE) is relayed over the app WebSocket only between the two parties of a live call. ICE servers: STUN plus TURN from Metered Open Relay (short-lived HMAC credentials from the static auth secret, or a Metered account API) so calls work across NATs. Calls have ringtones, mute, missed-call notifications and a call log; people-to-people calls are not recorded.
+## 13. Calls (people): voice, video and screen sharing
+WebRTC between the client and whoever handles them (lawyer or support staff). Signalling (offer/answer/ICE) is relayed over the app WebSocket only between the two parties of a live call. ICE servers: STUN plus TURN from Metered Open Relay (short-lived HMAC credentials from the static auth secret, or a Metered account API) so calls work across NATs; a failed connection gets one ICE restart before the call is dropped.
+* **Voice or video**: start either from a chat, the client page or *My lawyers* (`POST /calls {media: "audio"|"video"}`). Video calls show the other person full screen with your own camera in a corner; either side can turn the camera on or off at any time (also during a voice call), and mute.
+* **Screen sharing**: one tap replaces the outgoing camera track with the screen (no renegotiation), and back again when sharing stops (also when the browser's own "Stop sharing" is used). The other side is told so the shared screen is shown uncropped.
+* **Live transcript**: when transcripts are on (*My assistant → Calls → Transcribe calls with clients*, on by default), each side's browser streams **its own microphone** (16 kHz PCM) to `WS /api/calls/{id}/transcribe` alongside the peer-to-peer media, so every line is attributed to the right speaker. Finished utterances are transcribed (faster-whisper), appended to the call's transcript and pushed to both sides as live captions (`call.caption`). Both sides see a *Transcribing* indicator; captions can be hidden.
+* **Saved to the case**: after hang-up (with a short delay for the last lines) the transcript is summarised, indexed into case memory (searchable by the assistant and from the case's Search tab), added to the case timeline as "Call transcript saved", and logged. The call log shows the full transcript and summary to the practice.
+* Ringtones, missed-call notifications and the chat's call entries ("Video call · 4 min") are unchanged.
+
+## 13a. Team and handovers (lawyers ↔ support staff)
+* **Team**: the practice owner adds colleagues from **Team & handovers** as *lawyers* or *support staff* (`users.role = staff`). New colleagues get an invitation link. Support staff work from the same workspace as lawyers (clients, cases, messages, calls, documents, calendar, drafting) but have no public directory profile.
+* **Handover**: from a client's page, **Hand over** shows who handles the client now, what will move (messages, calls, cases, documents, open tasks, calendar entries) and the colleagues who can take over. On confirm, everything moves together in one transaction:
+  * the conversation (all messages, voice notes, shared documents and call entries) becomes the new handler's thread; if they already had a thread with the client the two are merged, so the client keeps one continuous history;
+  * active engagements, open cases they lead, the call log, upcoming appointments and hearing entries in the calendar (re-synced to Google if connected) and scheduled reminders;
+  * a **handover brief** is assembled from case briefs, next steps and risks, next hearings, open tasks, recent conversation and calls, documents and the handing-over note, summarised by the model, saved as an internal note on every moved case (with a timeline entry) and indexed into the client's memory.
+  * The client sees a system message in the same chat and a notification; the new handler gets a high-priority notification linking to the client.
+* **Who may hand over**: the current handler or the practice owner. Hand-overs are blocked while a call with the client is in progress.
+* **Client requests**: on *My lawyers* a client can **Ask to switch** (to anyone available, another lawyer or the support team, with a reason). The handler and the owner are notified; the request appears on the client page and on **Team & handovers**, where it is completed (pre-filtered to the requested kind of colleague) or declined. Clients can cancel a pending request.
+* **History**: every handover is kept (from, to, when, what moved, note, summary and full brief) on the client page and under *Handover history*.
+
 
 ## 14. Dashboards & landing pages
 * Lawyer home: today/next-7-days agenda, tasks, active cases, assistant status with one-tap availability (Available / In court / Away), stats.

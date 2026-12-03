@@ -48,7 +48,8 @@ Legal AI fixes both sides:
 - **Find a lawyer near you**: browse advocates in any Indian state, union territory and district. Filter by area of law, language, experience and fee, and sort by best match, rating, experience or lowest fee. If your district has no match, the search widens to your state and then to all of India.
 - **Trustworthy profiles**: Bar Council enrolment, courts of practice, languages, fees, reviews and live availability on every profile.
 - **Consultation requests**: describe your problem in your own words. The lawyer accepts (or declines) and you're connected instantly.
-- **Chat, voice notes and calls**: message your lawyer, send voice notes in Tamil, Hindi or English (written out automatically), share documents and make voice calls in the app.
+- **Chat, voice notes, voice and video calls**: message your lawyer, send voice notes in Tamil, Hindi or English (written out automatically), share documents, and make voice or video calls in the app, with screen sharing and a live transcript saved to your case.
+- **Switch without starting over**: ask to move to another lawyer or the support team; your messages, documents, calls and case details go with you.
 - **Book meetings**: pick a free slot for a phone call, video call or office visit; it lands in both calendars.
 - **Track your case**: see the current stage of your matter on the real Indian court process (for example FIR → bail → chargesheet → trial, or a Section 138 cheque-bounce complaint), what it means, and what comes next.
 - **Hearings and to-dos**: upcoming hearings with court and hall number, and the documents or payments your lawyer needs from you.
@@ -66,7 +67,9 @@ Legal AI fixes both sides:
 - **Case timeline and memory**: every message, note, hearing, document and call is kept with the case, searchable, with an always up-to-date case brief.
 - **Smart documents**: OCR for scans in English, Tamil and Hindi; document type, case and CNR numbers, sections, amounts, courts, police stations and next hearing dates extracted; Aadhaar numbers masked. A next date found on a court order is suggested as a hearing.
 - **Calendar**: month and agenda views of hearings, appointments, meetings, deadlines and busy blocks. Two-way Google Calendar sync, plus a private subscription link for Google, Apple or Outlook calendars.
-- **Calls log**: every call with clients, including calls your assistant handled, with summaries.
+- **Voice & video calls**: call clients from a chat or their page, turn the camera on or off, share your screen, and see live captions. Every call is transcribed, summarised and saved to the case memory and timeline.
+- **Calls log**: every call with clients, including calls your assistant handled, with transcripts and summaries.
+- **Team & handovers**: add lawyers and support staff to your practice, and hand a client to a colleague (and back) in one step. The conversation, call history, cases, documents, calendar entries and reminders move together, with a handover brief saved to the case file. Clients can ask to switch, too.
 - **Drafting**: legal notices, agreements, bail applications, consumer complaints and affidavits from Indian templates, your own precedents or plain instructions. Names, dates, amounts and sections are filled from the case; anything missing is left as a highlighted blank. Edit with versions, rewrite a selected clause, draft in Indian languages, share with the client for approval and export to Word.
 - **Review**: check agreements clause by clause against your playbook (with suggested wording you can apply to a draft), pull the same details from many documents into one table, compare two versions with a redline, translate side by side, and build a case chronology - every point linked to the exact text it came from.
 - **Research**: ask legal questions and get answers drawn only from Indian-law guides, the IPC/CrPC → BNS/BNSS map and your own matters, with each statement cited to its source.
@@ -116,11 +119,12 @@ Every lawyer gets a personal assistant that works exactly the way they configure
 1. **Find a lawyer**: open **Find a lawyer**, choose your state and district from the location picker, pick an area of law (and optionally a language), and browse the results.
 2. **Check the profile**: experience, courts, languages, fees and reviews. Use **Request a consultation** and describe your problem.
 3. **Create your account**: sign up as a client (you can also do this first from **Get started**).
-4. **Talk to your lawyer**: once they accept, open **Messages** to chat, send voice notes or documents, or tap the phone icon to call. If they're busy, their assistant replies and can book a time for you.
-5. **Book a meeting**: from **My lawyers**, choose **Book a meeting**, pick a slot and the meeting type.
-6. **Follow your case**: **Cases** shows the stage, what happens next, upcoming hearings and anything your lawyer needs from you. Upload requested documents right there.
-7. **Stay on schedule**: **Appointments** lists hearings and meetings; you'll get reminders before each one.
-8. **Learn your rights**: **Know your rights** has plain-language guides, and **Ask Legal AI** answers questions any time.
+4. **Talk to your lawyer**: once they accept, open **Messages** to chat, send voice notes or documents, or tap the phone or camera icon for a voice or video call. If they're busy, their assistant replies and can book a time for you.
+5. **Need someone else?** On **My lawyers**, choose **Ask to switch** to move to another lawyer or the support team. Everything you shared moves with you.
+6. **Book a meeting**: from **My lawyers**, choose **Book a meeting**, pick a slot and the meeting type.
+7. **Follow your case**: **Cases** shows the stage, what happens next, upcoming hearings and anything your lawyer needs from you. Upload requested documents right there.
+8. **Stay on schedule**: **Appointments** lists hearings and meetings; you'll get reminders before each one.
+9. **Learn your rights**: **Know your rights** has plain-language guides, and **Ask Legal AI** answers questions any time.
 
 ### As a lawyer
 
@@ -132,6 +136,8 @@ Every lawyer gets a personal assistant that works exactly the way they configure
 6. **Work with documents**: upload or receive documents; extracted details and summaries appear within moments.
 7. **Connect your calendar**: in **Calendar**, connect Google Calendar or copy your subscription link into any calendar app.
 8. **Go to court**: set your status to **In court**. Your assistant answers chats and calls, and everything it did is waiting in **My assistant → Activity** and **Calls** when you're back.
+9. **Call by voice or video**: from a chat or a client's page, start a voice or **Video** call. Share your screen to walk through a document together; the call is transcribed live and the transcript and summary are saved to the case.
+10. **Work as a team**: in **Team & handovers**, add lawyers or support staff (they get an invitation link). On a client's page, **Hand over** moves the client to a colleague with everything attached, plus your note; switch requests from clients appear there too.
 
 ### Ask Legal AI (chat bar)
 
@@ -207,7 +213,7 @@ cd frontend && npm install && npm run dev                               # http:/
 docker compose exec api python tests/smoke_api.py      # API checks across every feature
 cd e2e && npm install && npx playwright install chromium
 BASE=http://localhost:5180 npm run pages                # every page as guest, lawyer and client (desktop + mobile)
-BASE=http://localhost:5180 npm run live                 # two browsers: live chat, peer-to-peer call, assistant call
+BASE=http://localhost:5180 npm run live                 # two browsers: live chat, voice call, video call with screen sharing + transcript, assistant call
 BASE=http://localhost:5180 npm run motion               # scroll-linked 3D landing pages (desktop, mobile, dark, reduced motion)
 ```
 
@@ -234,7 +240,7 @@ BASE=http://localhost:5180 npm run motion               # scroll-linked 3D landi
 | Models | Ollama (local): `qwen2.5:3b` for chat, `bge-m3` for embeddings (any OpenAI-compatible endpoint works) |
 | Documents | pypdf, pypdfium2, Tesseract OCR (English, Tamil, Hindi), python-docx, rule-based + model extraction |
 | Speech | faster-whisper (speech-to-text), Piper (text-to-speech in Indian languages) |
-| Calls | WebRTC with app-WebSocket signalling, STUN, and Metered Open Relay TURN fallback |
+| Calls | WebRTC voice/video and screen sharing with app-WebSocket signalling, STUN, and Metered Open Relay TURN fallback; live transcripts via faster-whisper |
 | Calendar | Google Calendar API (OAuth), ICS subscription feed |
 | Frontend | JavaScript, React 19, React Router 7, Vite, lucide icons, custom CSS design system |
 | Landing motion | three.js (lazy-loaded) and a lightweight scroll-scrubbing engine |
