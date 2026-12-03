@@ -68,6 +68,16 @@ try {
   }, null, { timeout: 20000 })
   await Promise.all([remoteVideo(client), remoteVideo(lawyer)]).then(() => ok('both sides see each other on camera')).catch(() => fail('remote video not shown'))
   await lawyer.waitForSelector('.call-rec:has-text("Transcribing")', { timeout: 15000 }).then(() => ok('transcript indicator shown')).catch(() => fail('transcription not running'))
+  await lawyer.waitForSelector('.call-badges .call-rec:has-text("Encrypted")', { timeout: 10000 }).catch(() => {})
+  const badges = await lawyer.evaluate(() => {
+    const els = [...document.querySelectorAll('.call-overlay .call-badges .call-rec')]
+    const boxes = els.map((e) => e.getBoundingClientRect())
+    return { texts: els.map((e) => e.textContent.trim()), centers: boxes.map((b) => Math.round(b.top + b.height / 2)), lefts: boxes.map((b) => Math.round(b.left)) }
+  })
+  if (badges.texts.some((t) => /case file/i.test(t))) fail(`call badge still mentions the case file: ${badges.texts}`)
+  else if (badges.texts.length === 2 && Math.abs(badges.centers[0] - badges.centers[1]) <= 1) ok(`call badges aligned on one line (${badges.texts.join(' | ')})`)
+  else fail(`call badges misaligned ${JSON.stringify(badges)}`)
+  await lawyer.screenshot({ path: new URL('./shots/call-badges.png', import.meta.url).pathname })
   // Screen sharing (Chromium's fake capture picks a screen without a prompt)
   await lawyer.click('button[aria-label="Share screen"]')
   await client.waitForSelector('.call-overlay .state:has-text("sharing their screen")', { timeout: 15000 }).then(() => ok('client sees the shared screen')).catch(() => fail('screen share not received'))
