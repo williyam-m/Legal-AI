@@ -3,8 +3,9 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
+import anyio
 from fastapi import APIRouter, File, Form, Query, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from pydantic import BaseModel, Field, model_validator
 
 from app.core import storage
@@ -121,7 +122,7 @@ async def read(conversation_id: uuid.UUID, principal: CurrentUser, db: DB) -> di
 
 
 @router.get("/media/voice/{message_id}")
-async def voice_file(message_id: uuid.UUID, db: DB, t: str = Query(max_length=2000)) -> FileResponse:
+async def voice_file(message_id: uuid.UUID, db: DB, t: str = Query(max_length=2000)) -> Response:
     if not storage.verify("voice", message_id, t):
         raise not_found("Recording")
     m = await db.get(Message, message_id)
@@ -129,7 +130,11 @@ async def voice_file(message_id: uuid.UUID, db: DB, t: str = Query(max_length=20
         raise not_found("Recording")
     ext = m.audio_path.rsplit(".", 1)[-1]
     media = {"webm": "audio/webm", "ogg": "audio/ogg", "m4a": "audio/mp4", "mp3": "audio/mpeg", "wav": "audio/wav", "aac": "audio/aac"}
-    return FileResponse(
-        storage.absolute(m.audio_path), media_type=media.get(ext, "application/octet-stream"),
+    try:
+        data = await anyio.to_thread.run_sync(storage.read_bytes, m.audio_path)
+    except FileNotFoundError:
+        raise not_found("Recording") from None
+    return Response(
+        data, media_type=media.get(ext, "application/octet-stream"),
         headers={"Cache-Control": "private, max-age=3600"},
     )

@@ -10,6 +10,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base, CreatedAt, UUIDPk
+from app.core.encrypted import EncryptedJSON, EncryptedText
 
 
 class DraftTemplate(UUIDPk, CreatedAt, Base):
@@ -43,14 +44,14 @@ class Draft(UUIDPk, CreatedAt, Base):
     kind: Mapped[str] = mapped_column(String(32), default="other")  # template category or freeform kind
     template_key: Mapped[str | None] = mapped_column(String(64))
     template_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("draft_templates.id", ondelete="SET NULL"))
-    instructions: Mapped[str] = mapped_column(Text, default="")
-    answers: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
-    body: Mapped[str] = mapped_column(Text, default="")
+    instructions: Mapped[str] = mapped_column(EncryptedText, default="")
+    answers: Mapped[dict[str, Any]] = mapped_column(EncryptedJSON, default=dict)
+    body: Mapped[str] = mapped_column(EncryptedText, default="")
     language: Mapped[str] = mapped_column(String(8), default="en")
     # generating | draft | client_review | changes_requested | approved | final | failed
     status: Mapped[str] = mapped_column(String(24), default="draft")
     version: Mapped[int] = mapped_column(Integer, default=1)
-    client_comment: Mapped[str | None] = mapped_column(Text)
+    client_comment: Mapped[str | None] = mapped_column(EncryptedText)
     shared_at: Mapped[datetime | None]
     responded_at: Mapped[datetime | None]
     document_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("documents.id", ondelete="SET NULL"))
@@ -64,7 +65,7 @@ class DraftVersion(UUIDPk, CreatedAt, Base):
 
     draft_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("drafts.id", ondelete="CASCADE"), index=True)
     version: Mapped[int] = mapped_column(Integer)
-    body: Mapped[str] = mapped_column(Text)
+    body: Mapped[str] = mapped_column(EncryptedText)
     note: Mapped[str] = mapped_column(String(240), default="")
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
@@ -95,8 +96,8 @@ class Analysis(UUIDPk, CreatedAt, Base):
     kind: Mapped[str] = mapped_column(String(16))  # review | compare | translate
     title: Mapped[str] = mapped_column(String(240))
     status: Mapped[str] = mapped_column(String(16), default="processing")  # processing | ready | failed
-    inputs: Mapped[list[Any]] = mapped_column(JSONB, default=list)
+    inputs: Mapped[list[Any]] = mapped_column(EncryptedJSON, default=list)
     params: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
-    result: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    result: Mapped[dict[str, Any]] = mapped_column(EncryptedJSON, default=dict)
     error: Mapped[str | None] = mapped_column(Text)
     completed_at: Mapped[datetime | None]

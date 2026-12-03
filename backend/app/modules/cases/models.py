@@ -3,11 +3,12 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import Date, ForeignKey, Index, String, Text, func
+from sqlalchemy import Date, ForeignKey, Index, String, func
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base, CreatedAt, UUIDPk
+from app.core.encrypted import EncryptedText
 
 
 class Case(UUIDPk, CreatedAt, Base):
@@ -43,8 +44,8 @@ class Case(UUIDPk, CreatedAt, Base):
     opposing_counsel: Mapped[str | None] = mapped_column(String(160))
     acts_sections: Mapped[list[str]] = mapped_column(ARRAY(String(120)), default=list)
     filing_date: Mapped[date | None] = mapped_column(Date)
-    description: Mapped[str] = mapped_column(Text, default="")
-    outcome: Mapped[str | None] = mapped_column(Text)
+    description: Mapped[str] = mapped_column(EncryptedText, default="")
+    outcome: Mapped[str | None] = mapped_column(EncryptedText)
     closed_at: Mapped[datetime | None]
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 
@@ -62,7 +63,7 @@ class Hearing(UUIDPk, CreatedAt, Base):
     judge: Mapped[str | None] = mapped_column(String(120))
     purpose: Mapped[str] = mapped_column(String(200), default="")
     status: Mapped[str] = mapped_column(String(16), default="scheduled")  # scheduled|completed|adjourned|cancelled
-    outcome_notes: Mapped[str | None] = mapped_column(Text)
+    outcome_notes: Mapped[str | None] = mapped_column(EncryptedText)
     client_must_attend: Mapped[bool] = mapped_column(default=True)
 
 
@@ -74,7 +75,7 @@ class CaseTask(UUIDPk, CreatedAt, Base):
     case_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"), index=True)
     client_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     title: Mapped[str] = mapped_column(String(200))
-    description: Mapped[str] = mapped_column(Text, default="")
+    description: Mapped[str] = mapped_column(EncryptedText, default="")
     kind: Mapped[str] = mapped_column(String(16), default="other")  # document|filing|payment|callback|other
     assignee: Mapped[str] = mapped_column(String(16), default="lawyer")  # lawyer|client
     due_at: Mapped[datetime | None]
@@ -92,7 +93,7 @@ class CaseNote(UUIDPk, CreatedAt, Base):
     tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
     case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"), index=True)
     author_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
-    body: Mapped[str] = mapped_column(Text)
+    body: Mapped[str] = mapped_column(EncryptedText)
     visibility: Mapped[str] = mapped_column(String(16), default="internal")  # internal|client
     source: Mapped[str] = mapped_column(String(16), default="typed")  # typed|voice
 
@@ -107,7 +108,7 @@ class CaseEvent(UUIDPk, CreatedAt, Base):
     case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"))
     kind: Mapped[str] = mapped_column(String(32))
     title: Mapped[str] = mapped_column(String(240))
-    detail: Mapped[str] = mapped_column(Text, default="")
+    detail: Mapped[str] = mapped_column(EncryptedText, default="")
     visibility: Mapped[str] = mapped_column(String(16), default="client")  # internal|client
     actor_type: Mapped[str] = mapped_column(String(16), default="system")  # lawyer|client|assistant|system
     actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))

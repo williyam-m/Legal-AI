@@ -3,10 +3,11 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import ForeignKey, Index, String, Text
+from sqlalchemy import ForeignKey, Index, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base, CreatedAt, UUIDPk
+from app.core.encrypted import EncryptedText
 
 
 class Notification(UUIDPk, CreatedAt, Base):
@@ -17,7 +18,7 @@ class Notification(UUIDPk, CreatedAt, Base):
     tenant_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
     kind: Mapped[str] = mapped_column(String(32))
     title: Mapped[str] = mapped_column(String(200))
-    body: Mapped[str] = mapped_column(Text, default="")
+    body: Mapped[str] = mapped_column(EncryptedText, default="")
     link: Mapped[str | None] = mapped_column(String(300))
     priority: Mapped[str] = mapped_column(String(16), default="normal")  # normal|high
     read_at: Mapped[datetime | None]

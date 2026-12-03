@@ -4,11 +4,12 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy import ForeignKey, Index, Integer, String, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base, CreatedAt, UUIDPk
+from app.core.encrypted import EncryptedText
 
 
 class AssistantSettings(Base):
@@ -38,7 +39,7 @@ class AssistantAction(UUIDPk, CreatedAt, Base):
     call_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("calls.id", ondelete="SET NULL"))
     channel: Mapped[str] = mapped_column(String(16))  # chat|call|outbound|copilot
     action: Mapped[str] = mapped_column(String(40))
-    summary: Mapped[str] = mapped_column(Text)
+    summary: Mapped[str] = mapped_column(EncryptedText)
     detail: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
 
 
@@ -66,8 +67,8 @@ class Outreach(UUIDPk, CreatedAt, Base):
     # scheduled|in_progress|completed|no_answer|failed|cancelled|skipped
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     last_attempt_at: Mapped[datetime | None]
-    message: Mapped[str] = mapped_column(Text, default="")
-    note: Mapped[str] = mapped_column(Text, default="")
+    message: Mapped[str] = mapped_column(EncryptedText, default="")
+    note: Mapped[str] = mapped_column(EncryptedText, default="")
     result: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     call_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("calls.id", ondelete="SET NULL", use_alter=True))
     created_by: Mapped[str] = mapped_column(String(16), default="system")  # system|lawyer

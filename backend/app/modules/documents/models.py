@@ -5,10 +5,10 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import BigInteger, Boolean, ForeignKey, Index, Integer, String, Text
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base, CreatedAt, UUIDPk
+from app.core.encrypted import EncryptedJSON, EncryptedText
 
 
 class Document(UUIDPk, CreatedAt, Base):
@@ -29,9 +29,9 @@ class Document(UUIDPk, CreatedAt, Base):
     status: Mapped[str] = mapped_column(String(16), default="uploaded")  # uploaded|processing|ready|failed
     doc_type: Mapped[str | None] = mapped_column(String(48))
     title: Mapped[str | None] = mapped_column(String(255))
-    summary: Mapped[str | None] = mapped_column(Text)
-    extracted: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
-    text_content: Mapped[str | None] = mapped_column(Text)
+    summary: Mapped[str | None] = mapped_column(EncryptedText)
+    extracted: Mapped[dict[str, Any]] = mapped_column(EncryptedJSON, default=dict)
+    text_content: Mapped[str | None] = mapped_column(EncryptedText)
     page_count: Mapped[int | None] = mapped_column(Integer)
     ocr_used: Mapped[bool] = mapped_column(Boolean, default=False)
     error: Mapped[str | None] = mapped_column(Text)

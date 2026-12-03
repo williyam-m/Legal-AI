@@ -4,8 +4,9 @@ import uuid
 from typing import Literal
 from urllib.parse import quote
 
+import anyio
 from fastapi import APIRouter, File, Form, Query, UploadFile
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.core import storage
@@ -93,15 +94,19 @@ async def delete_document(document_id: uuid.UUID, principal: CurrentUser, db: DB
 @router.get("/media/documents/{document_id}")
 async def document_file(
     document_id: uuid.UUID, db: DB, t: str = Query(max_length=2000), download: bool = False
-) -> FileResponse:
+) -> Response:
     if not storage.verify("document", document_id, t):
         raise not_found("Document")
     doc = await db.get(Document, document_id)
     if doc is None:
         raise not_found("Document")
+    try:
+        data = await anyio.to_thread.run_sync(storage.read_bytes, doc.stored_path)
+    except FileNotFoundError:
+        raise not_found("Document") from None
     disposition = "attachment" if download else "inline"
-    return FileResponse(
-        storage.absolute(doc.stored_path),
+    return Response(
+        data,
         media_type=doc.mime_type,
         headers={
             "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(doc.original_name)}",

@@ -4,11 +4,12 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import ForeignKey, Index, Integer, String, Text
+from sqlalchemy import ForeignKey, Index, Integer, String
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base, CreatedAt, UUIDPk
+from app.core.encrypted import EncryptedJSON, EncryptedText
 
 
 class Call(UUIDPk, CreatedAt, Base):
@@ -31,7 +32,7 @@ class Call(UUIDPk, CreatedAt, Base):
     ended_at: Mapped[datetime | None]
     duration_seconds: Mapped[int | None] = mapped_column(Integer)
     end_reason: Mapped[str | None] = mapped_column(String(32))
-    transcript: Mapped[list[Any]] = mapped_column(JSONB, default=list)
-    summary: Mapped[str | None] = mapped_column(Text)
+    transcript: Mapped[list[Any]] = mapped_column(EncryptedJSON, default=list)
+    summary: Mapped[str | None] = mapped_column(EncryptedText)
     outreach_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("outreach.id", ondelete="SET NULL"))
     meta: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)

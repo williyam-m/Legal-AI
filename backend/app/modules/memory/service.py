@@ -9,17 +9,18 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import re
 import time
 import uuid
 from datetime import timedelta
 from typing import Any
 
 from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai import embeddings, llm
 from app.ai.chunking import chunk_text
+from app.core import crypto
 from app.core.jobs import enqueue_after_commit
 from app.core.realtime import publish_after_commit
 from app.core.text import clip, display_name
@@ -40,7 +41,6 @@ from app.modules.memory.models import CaseMemory, MemoryItem
 
 log = logging.getLogger(__name__)
 
-_WORD_RE = re.compile(r"[A-Za-z0-9]{2,}")
 _MAX_CHUNKS = 200
 _RRF_K = 60
 
@@ -281,6 +281,7 @@ async def index_source(db: AsyncSession, source_type: str, source_id: uuid.UUID)
                 tenant_id=source["tenant_id"], case_id=source["case_id"], client_id=source["client_id"],
                 source_type=source_type, source_id=source_id, chunk_index=i, title=title, content=chunk,
                 visibility=source["visibility"], embedding=vectors[i] if vectors else None,
+                tsv=func.to_tsvector("simple", crypto.blind_terms(f"{title} {chunk}")),
             )
         )
     await db.flush()
@@ -305,11 +306,6 @@ async def backfill_embeddings(db: AsyncSession, batch: int = 64) -> int:
 
 
 # ---------------------------------------------------------------- retrieval
-def _keyword_query(query: str) -> str | None:
-    words = list(dict.fromkeys(w.lower() for w in _WORD_RE.findall(query or "")))[:12]
-    return " | ".join(words) if words else None
-
-
 async def search(
     db: AsyncSession,
     *,
@@ -348,9 +344,9 @@ async def search(
             .order_by(MemoryItem.embedding.cosine_distance(vector))
             .limit(limit * 3)
         )).all()))
-    keywords = _keyword_query(query)
+    keywords = crypto.blind_query(query)
     if keywords:
-        tsq = func.to_tsquery("english", keywords)
+        tsq = func.to_tsquery("simple", keywords)
         _fuse(list((await db.scalars(
             select(MemoryItem)
             .where(*filters, MemoryItem.tsv.bool_op("@@")(tsq))

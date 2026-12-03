@@ -7,6 +7,7 @@ from sqlalchemy import Boolean, ForeignKey, Index, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base, CreatedAt, UUIDPk
+from app.core.encrypted import EncryptedText
 
 
 class CalendarEvent(UUIDPk, CreatedAt, Base):
@@ -24,7 +25,7 @@ class CalendarEvent(UUIDPk, CreatedAt, Base):
     hearing_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("hearings.id", ondelete="CASCADE"))
     kind: Mapped[str] = mapped_column(String(16))  # hearing|appointment|meeting|deadline|reminder|personal|busy
     title: Mapped[str] = mapped_column(String(200))
-    description: Mapped[str] = mapped_column(Text, default="")
+    description: Mapped[str] = mapped_column(EncryptedText, default="")
     location: Mapped[str | None] = mapped_column(String(255))
     starts_at: Mapped[datetime]
     ends_at: Mapped[datetime]
