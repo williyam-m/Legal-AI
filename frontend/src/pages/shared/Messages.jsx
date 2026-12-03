@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
-  ArrowLeft, ArrowUp, Bot, Briefcase, CheckCheck, FileText, MessageSquare, Mic, Paperclip, Phone, PhoneIncoming,
-  PhoneMissed, Trash2, UserRound,
+  ArrowLeft, ArrowRightLeft, ArrowUp, Bot, Briefcase, CheckCheck, FileText, MessageSquare, Mic, Paperclip, Phone, PhoneIncoming,
+  PhoneMissed, Trash2, UserRound, Video,
 } from 'lucide-react'
 import { useCalls } from '../../components/Calls'
 import { ListenButton } from '../../components/Voice'
@@ -52,7 +52,7 @@ function MessageBody({ m, mine, language }) {
   return <span className="prewrap">{m.body}</span>
 }
 
-function Thread({ convId, onBack, onChanged }) {
+function Thread({ convId, onBack, onChanged, onMoved }) {
   const { user, isLawyer } = useAuth()
   const toast = useToast()
   const calls = useCalls()
@@ -103,6 +103,8 @@ function Thread({ convId, onBack, onChanged }) {
   })
   useEvent('conversation.read', (r) => { if (r.conversation_id === convId) setConv((c) => (c ? { ...c, other_last_read_at: r.read_at } : c)) })
   useEvent('presence.updated', (p) => { if (conv && p.user_id === conv.other.id) setConv((c) => ({ ...c, other: { ...c.other, online: p.online } })) })
+  // A handover moves this thread to a colleague (or merges it into theirs): follow it.
+  useEvent('handover.updated', (h) => { if (h.status === 'completed' && conv && h.client_id === conv.client_id) onMoved?.(h) })
 
   const send = async () => {
     const value = text.trim()
@@ -173,7 +175,7 @@ function Thread({ convId, onBack, onChanged }) {
         <button className="btn btn-ghost btn-icon btn-sm menu-btn" style={{ display: 'inline-flex' }} onClick={onBack} aria-label="Back"><ArrowLeft /></button>
         <Avatar name={conv.other.name} initials={conv.other.initials} online={conv.other.online} />
         <div className="grow">
-          <b className="ellipsis">{conv.other.name}</b>
+          <div className="row gap-4" style={{ minWidth: 0 }}><b className="ellipsis">{conv.other.name}</b>{conv.other.role === 'staff' && <span className="badge">Support team</span>}</div>
           <div className="tiny muted">
             {conv.other.online ? 'Online' : 'Offline'}
             {!isLawyer && conv.lawyer_availability && conv.lawyer_availability !== 'available' && ` · ${conv.lawyer_availability === 'busy' ? 'Busy' : 'Away'} - ${conv.assistant_name} may reply`}
@@ -187,8 +189,9 @@ function Thread({ convId, onBack, onChanged }) {
               options={[{ value: 'auto', label: 'Auto' }, { value: 'on', label: 'Always' }, { value: 'off', label: 'Off' }]} />
           </div>
         )}
-        {conv.case_id && <Link to={`${casesPath}/${conv.case_id}`} className="btn btn-ghost btn-icon" aria-label="Open case" title="Open case"><Briefcase /></Link>}
-        {isLawyer && <Link to={`/lawyer/clients/${conv.client_id}`} className="btn btn-ghost btn-icon" aria-label="Client details" title="Client details"><UserRound /></Link>}
+        {conv.case_id && <Link to={`${casesPath}/${conv.case_id}`} className="btn btn-ghost btn-icon hide-sm" aria-label="Open case" title="Open case"><Briefcase /></Link>}
+        {isLawyer && <Link to={`/lawyer/clients/${conv.client_id}`} className="btn btn-ghost btn-icon hide-sm" aria-label="Client details" title="Client details"><UserRound /></Link>}
+        <button className="btn btn-icon" onClick={() => calls.start(convId, { video: true })} aria-label="Video call" title="Video call" disabled={conv.engagement_status === 'declined'}><Video /></button>
         <button className="btn btn-icon" onClick={() => calls.start(convId)} aria-label="Call" title="Voice call" disabled={conv.engagement_status === 'declined'}><Phone /></button>
       </div>
       <div className="thread-body" ref={body}>
@@ -196,7 +199,7 @@ function Thread({ convId, onBack, onChanged }) {
         {grouped.map((m) => {
           if (m.sep) return <div key={m.key} className="day-sep">{m.sep}</div>
           if (m.sender_type === 'system') {
-            const Icon = m.kind === 'call' ? (m.meta?.call_status === 'ended' ? PhoneIncoming : PhoneMissed) : CheckCheck
+            const Icon = m.kind === 'call' ? (m.meta?.call_media === 'video' ? Video : m.meta?.call_status === 'ended' ? PhoneIncoming : PhoneMissed) : m.meta?.kind === 'handover' ? ArrowRightLeft : CheckCheck
             return <div key={m.id} className="sys-msg"><Icon />{m.body}<span className="subtle">· {fmtTime(m.created_at)}</span></div>
           }
           const mine = m.sender_id === user.id
@@ -266,7 +269,12 @@ export default function Messages() {
         <div className="row between" style={{ padding: '16px 16px 8px' }}><b>Conversations</b><span className="tiny muted">{items.length}</span></div>
         {data ? <ConversationList items={items} activeId={active} isLawyer={isLawyer} onPick={(id) => setParams({ c: id })} /> : <div className="empty"><span className="spinner" /></div>}
       </div>
-      {active ? <Thread key={active} convId={active} onBack={() => setParams({})} onChanged={reload} />
+      {active ? <Thread key={active} convId={active} onBack={() => setParams({})} onChanged={reload}
+        onMoved={async (h) => {
+          const list = await reload()
+          const still = (list || []).some((c) => c.id === active)
+          if (!still) setParams(h.conversation_id && (list || []).some((c) => c.id === h.conversation_id) ? { c: h.conversation_id } : {}, { replace: true })
+        }} />
         : <div className="thread"><Empty icon={FileText} title="Select a conversation">Pick someone on the left to see your messages.</Empty></div>}
     </div>
   )

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
-  ArrowRight, BookOpen, Briefcase, CalendarCheck, CheckCircle2, Circle, Gavel, MessageSquare, Phone, Search, Users,
+  ArrowRight, ArrowRightLeft, BookOpen, Briefcase, CalendarCheck, CheckCircle2, Circle, Gavel, MessageSquare, Phone, Search, Users, Video,
 } from 'lucide-react'
 import { askLegalAI } from '../../components/AIChatBar'
 import { useCalls } from '../../components/Calls'
@@ -131,6 +131,30 @@ function BookModal({ lawyer, onClose }) {
   )
 }
 
+/** A client asks the practice to move their matter to another lawyer or to the support team. */
+function SwitchModal({ lawyer, onClose }) {
+  const toast = useToast()
+  const [prefer, setPrefer] = useState('any')
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const submit = async () => {
+    setBusy(true)
+    try {
+      await api('/handovers/request', { method: 'POST', body: { lawyer_id: lawyer.id, prefer, reason } })
+      toast('Request sent. The office will let you know.')
+      onClose(true)
+    } catch (e) { toast(e.message, { error: true }) } finally { setBusy(false) }
+  }
+  return (
+    <Modal title="Ask to switch" onClose={() => onClose(false)}
+      footer={<><button className="btn" onClick={() => onClose(false)}>Cancel</button><button className="btn btn-primary" disabled={busy} onClick={submit}>{busy && <span className="spinner" />}Send request</button></>}>
+      <p className="small muted">{lawyer.name}'s office will move your matter to a colleague. Your messages, documents, calls and case details all go with you, so you won't need to explain anything again.</p>
+      <Field label="I'd like to talk to"><Segmented value={prefer} onChange={setPrefer} options={[{ value: 'any', label: 'Anyone available' }, { value: 'lawyer', label: 'Another lawyer' }, { value: 'support', label: 'Support team' }]} /></Field>
+      <Field label="Reason (optional)"><textarea className="textarea" rows={3} maxLength={2000} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. I need help with payments and documents." /></Field>
+    </Modal>
+  )
+}
+
 export function MyLawyers() {
   const calls = useCalls()
   const navigate = useNavigate()
@@ -138,7 +162,10 @@ export function MyLawyers() {
   const { data, error, loading, reload } = useApi('/engagements')
   const { data: convs } = useApi('/conversations')
   const [booking, setBooking] = useState(null)
+  const [switching, setSwitching] = useState(null)
+  const { data: switches, reload: reloadSwitches } = useApi('/handovers', { query: { status: 'requested' } })
   useEvent('engagement.updated', () => reload())
+  useEvent('handover.updated', () => { reload(); reloadSwitches() })
   if (loading) return <div className="page"><PageLoader /></div>
   if (error) return <div className="page"><ErrorState error={error} onRetry={reload} /></div>
   const convFor = (lawyerId) => convs?.find((c) => c.lawyer_id === lawyerId)
@@ -156,7 +183,7 @@ export function MyLawyers() {
               <div key={e.id} className="card card-pad col gap-12">
                 <div className="row gap-12">
                   <Avatar name={e.lawyer.name} initials={e.lawyer.initials} size="lg" online={conv?.other.online} />
-                  <div className="grow"><Link to={`/client/find-lawyer/${e.lawyer.slug}`}><b>{e.lawyer.name}</b></Link><div className="small muted ellipsis">{e.lawyer.headline}</div></div>
+                  <div className="grow">{e.lawyer.role === 'staff' ? <b>{e.lawyer.name}</b> : <Link to={`/client/find-lawyer/${e.lawyer.slug}`}><b>{e.lawyer.name}</b></Link>}<div className="small muted ellipsis">{e.lawyer.role === 'staff' ? 'Support team' : e.lawyer.headline}</div></div>
                   <span className={`badge ${e.status === 'active' ? 'badge-solid' : ''}`}>{STATUS[e.status]}</span>
                 </div>
                 <div className="small"><b>{e.subject}</b>{e.practice_area_label && <span className="muted"> · {e.practice_area_label}</span>}<div className="tiny muted">Sent {timeAgo(e.created_at)}</div></div>
@@ -164,15 +191,22 @@ export function MyLawyers() {
                 <div className="row wrap">
                   {conv && <button className="btn btn-sm" onClick={() => navigate(`/client/messages?c=${conv.id}`)}><MessageSquare />Message</button>}
                   {conv && e.status !== 'declined' && <button className="btn btn-sm" onClick={() => calls.start(conv.id)}><Phone />Call</button>}
+                  {conv && e.status === 'active' && <button className="btn btn-sm" onClick={() => calls.start(conv.id, { video: true })}><Video />Video</button>}
                   {e.status === 'active' && <button className="btn btn-sm btn-primary" onClick={() => setBooking(e.lawyer)}><CalendarCheck />Book a meeting</button>}
                   {e.status === 'requested' && <button className="btn btn-sm btn-ghost" onClick={async () => { await api(`/engagements/${e.id}/withdraw`, { method: 'POST' }); toast('Request withdrawn'); reload() }}>Withdraw</button>}
+                  {e.status === 'active' && !(switches || []).some((h) => h.from?.id === e.lawyer.id) && <button className="btn btn-sm btn-ghost" onClick={() => setSwitching(e.lawyer)}><ArrowRightLeft />Ask to switch</button>}
                 </div>
+                {(switches || []).filter((h) => h.from?.id === e.lawyer.id).map((h) => (
+                  <div key={h.id} className="notice"><ArrowRightLeft /><div className="grow small">You asked to switch to {h.prefer === 'support' ? 'the support team' : h.prefer === 'lawyer' ? 'another lawyer' : 'someone else'}. The office will let you know.</div>
+                    <button className="btn btn-ghost btn-sm" onClick={async () => { await api(`/handovers/${h.id}/cancel`, { method: 'POST', body: {} }); reloadSwitches() }}>Cancel</button></div>
+                ))}
               </div>
             )
           })}
         </div>
       )}
       {booking && <BookModal lawyer={booking} onClose={(done) => { setBooking(null); if (done) navigate('/client/calendar') }} />}
+      {switching && <SwitchModal lawyer={switching} onClose={(done) => { setSwitching(null); if (done) reloadSwitches() }} />}
     </div>
   )
 }

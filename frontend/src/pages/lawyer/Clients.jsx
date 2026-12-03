@@ -1,14 +1,16 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, Briefcase, Copy, Mail, MapPin, MessageSquare, Phone, Plus, Search, UserPlus, Users } from 'lucide-react'
+import { ArrowLeft, ArrowRightLeft, Briefcase, Copy, Mail, MapPin, MessageSquare, Phone, Plus, Search, UserPlus, Users, Video } from 'lucide-react'
 import { useCalls } from '../../components/Calls'
 import { DocumentList, UploadZone } from '../../components/Documents'
 import { StateDistrictFields } from '../../components/LocationPicker'
 import { Avatar, Empty, ErrorState, Field, Modal, PageLoader, useToast } from '../../components/ui'
 import { api } from '../../lib/api'
-import { fmtDate, fmtDateTime } from '../../lib/format'
+import { fmtDate, fmtDateTime, timeAgo } from '../../lib/format'
 import { useApi, useCatalog, useDebounced } from '../../lib/hooks'
+import { useEvent } from '../../lib/realtime'
 import { NewCaseModal } from '../shared/Cases'
+import { HandoverDetail, HandoverModal, movedText } from './Team'
 
 function AddClientModal({ onClose, onDone }) {
   const toast = useToast()
@@ -97,6 +99,10 @@ export function ClientDetail() {
   const { data: c, error, loading, reload } = useApi(`/clients/${clientId}`)
   const { data: docs, reload: reloadDocs } = useApi('/documents', { query: { client_id: clientId } })
   const [newCase, setNewCase] = useState(false)
+  const [handover, setHandover] = useState(null) // {} or a client's switch request
+  const [openHandover, setOpenHandover] = useState(null)
+  const { data: handovers, reload: reloadHandovers } = useApi('/handovers', { query: { client_id: clientId } })
+  useEvent('handover.updated', (h) => { if (h.client_id === clientId) { reload(); reloadHandovers() } })
   if (loading) return <div className="page"><PageLoader /></div>
   if (error) return <div className="page"><ErrorState error={error} onRetry={reload} /></div>
   return (
@@ -109,10 +115,18 @@ export function ClientDetail() {
             <p className="row wrap gap-12"><span className="row gap-4 grow-text"><Mail size={14} />{c.email}</span>{c.phone && <span className="row gap-4"><Phone size={14} />{c.phone}</span>}<span className="row gap-4"><MapPin size={14} />{c.district}, {c.state}</span></p></div>
         </div>
         <div className="row wrap">
-          {c.conversation_id && <><Link to={`/lawyer/messages?c=${c.conversation_id}`} className="btn"><MessageSquare />Message</Link><button className="btn" onClick={() => calls.start(c.conversation_id)}><Phone />Call</button></>}
+          {c.conversation_id && <><Link to={`/lawyer/messages?c=${c.conversation_id}`} className="btn"><MessageSquare />Message</Link><button className="btn" onClick={() => calls.start(c.conversation_id)}><Phone />Call</button><button className="btn" onClick={() => calls.start(c.conversation_id, { video: true })}><Video />Video</button></>}
+          <button className="btn" onClick={() => setHandover({})}><ArrowRightLeft />Hand over</button>
           <button className="btn btn-primary" onClick={() => setNewCase(true)}><Plus />New case</button>
         </div>
       </div>
+      {c.handler && c.handler.id !== c.viewer_id && (
+        <div className="notice mb-16"><Users /><div>Handled by <b>{c.handler.name}</b> ({c.handler.role_label}). Conversations, calls and reminders go to them.</div></div>
+      )}
+      {(handovers || []).filter((h) => h.status === 'requested').map((h) => (
+        <div key={h.id} className="notice strong mb-16"><ArrowRightLeft /><div className="grow"><b>{c.name.split(' ')[0]} asked to switch to {h.prefer === 'support' ? 'the support team' : h.prefer === 'lawyer' ? 'another lawyer' : 'someone else'}.</b>{h.reason && <div className="small mt-4">“{h.reason}”</div>}</div>
+          <button className="btn btn-sm btn-primary" onClick={() => setHandover(h)}>Hand over</button></div>
+      ))}
       {c.invite_link && (
         <div className="notice mb-16"><Mail /><div className="grow">{c.name.split(' ')[0]} hasn't set up their account yet. Share their invitation link:
           <div className="row mt-8"><input className="input mono" readOnly value={c.invite_link} onFocus={(e) => e.target.select()} /><button className="btn btn-sm" onClick={() => { navigator.clipboard?.writeText(c.invite_link); toast('Link copied') }}><Copy />Copy</button></div></div></div>
@@ -136,6 +150,7 @@ export function ClientDetail() {
             <DocumentList docs={docs} onChanged={reloadDocs} />
           </div>
         </div>
+        <div className="col gap-16">
         <div className="card">
           <div className="card-head"><h3>Engagements</h3></div>
           <div className="list">{c.engagements.map((e) => (
@@ -147,8 +162,22 @@ export function ClientDetail() {
             </div>
           ))}</div>
         </div>
+        <div className="card">
+          <div className="card-head"><h3>Handovers</h3><button className="btn btn-ghost btn-sm" onClick={() => setHandover({})}><ArrowRightLeft />Hand over</button></div>
+          {(handovers || []).filter((h) => h.status === 'completed').length === 0 ? <p className="small muted card-body">Not handed over yet. Everything moves with the client when you do.</p> : (
+            <div className="list">{handovers.filter((h) => h.status === 'completed').map((h) => (
+              <div key={h.id} className="list-item clickable" onClick={() => setOpenHandover(h)}>
+                <div className="grow"><b className="small">{h.from?.name} → {h.to?.name}</b><div className="tiny muted">{movedText(h.moved)}</div></div>
+                <span className="tiny subtle nowrap">{timeAgo(h.completed_at)}</span>
+              </div>
+            ))}</div>
+          )}
+        </div>
+        </div>
       </div>
       {newCase && <NewCaseModal clientId={clientId} onClose={() => setNewCase(false)} />}
+      {handover && <HandoverModal clientId={clientId} request={handover.id ? handover : null} onClose={() => setHandover(null)} onDone={() => { setHandover(null); reload(); reloadHandovers() }} />}
+      {openHandover && <HandoverDetail h={openHandover} onClose={() => setOpenHandover(null)} />}
     </div>
   )
 }

@@ -172,10 +172,10 @@ export function AcceptInvite() {
   useEffect(() => { api(`/auth/invite/${token}`).then(setInfo).catch((e) => setError(e.message)) }, [token])
   const submit = async (e) => {
     e.preventDefault(); setBusy(true); setError('')
-    try { await acceptInvite(token, password); navigate('/client', { replace: true }) } catch (err) { setError(err.message) } finally { setBusy(false) }
+    try { const u = await acceptInvite(token, password); navigate(homeFor(u), { replace: true }) } catch (err) { setError(err.message) } finally { setBusy(false) }
   }
   return (
-    <AuthFrame quote="Your lawyer has invited you to follow your matter on Legal AI.">
+    <AuthFrame quote="You have been invited to Legal AI. Set a password to get started.">
       <h1 style={{ fontSize: 28 }}>Set up your account</h1>
       {info ? (
         <form className="col gap-12" onSubmit={submit}>

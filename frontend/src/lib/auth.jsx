@@ -26,7 +26,10 @@ export function AuthProvider({ children }) {
   const value = useMemo(() => ({
     user,
     ready,
-    isLawyer: user?.role === 'lawyer',
+    // Lawyers and support staff share the practice workspace.
+    isLawyer: user?.role === 'lawyer' || user?.role === 'staff',
+    isStaff: user?.role === 'staff',
+    isOwner: user?.member_role === 'owner',
     isClient: user?.role === 'client',
     login: async (email, password) => start(await api('/auth/login', { method: 'POST', body: { email, password } })),
     register: async (payload) => start(await api('/auth/register', { method: 'POST', body: payload })),
@@ -45,4 +48,5 @@ export function AuthProvider({ children }) {
 }
 
 export const useAuth = () => useContext(AuthContext)
-export const homeFor = (user) => (user?.role === 'lawyer' ? '/lawyer' : '/client')
+export const isPractice = (user) => user?.role === 'lawyer' || user?.role === 'staff'
+export const homeFor = (user) => (isPractice(user) ? '/lawyer' : '/client')

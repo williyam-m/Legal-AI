@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Bot, ExternalLink, FileText, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing } from 'lucide-react'
+import { Bot, ExternalLink, FileText, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Video } from 'lucide-react'
 import { useCalls } from '../../components/Calls'
 import { DocumentList } from '../../components/Documents'
 import { StateDistrictFields } from '../../components/LocationPicker'
@@ -18,6 +18,7 @@ export function CallsPage() {
   const { data, error, loading, reload } = useApi('/calls')
   const [open, setOpen] = useState(null)
   useEvent('call.ended', () => reload())
+  useEvent('call.summarized', () => reload())
   if (loading) return <div className="page"><PageLoader /></div>
   if (error) return <div className="page"><ErrorState error={error} onRetry={reload} /></div>
   const label = (c) => {
@@ -25,15 +26,16 @@ export function CallsPage() {
     if (c.handled_by === 'assistant') return 'Answered by your assistant'
     if (c.status === 'missed' || c.status === 'no_answer') return c.incoming ? 'Missed call' : 'No answer'
     if (c.status === 'declined') return 'Declined'
-    return c.incoming ? 'Incoming call' : 'Outgoing call'
+    const kind = c.media === 'video' ? 'video call' : 'call'
+    return c.incoming ? `Incoming ${kind}` : `Outgoing ${kind}`
   }
   return (
     <div className="page">
-      <div className="page-head"><div><h1>Calls</h1><p>Calls with your clients, including the ones your assistant handled.</p></div></div>
+      <div className="page-head"><div><h1>Calls</h1><p>Voice and video calls with your clients, with transcripts saved to the case file, including the ones your assistant handled.</p></div></div>
       {data.length === 0 ? <div className="card"><Empty icon={Phone} title="No calls yet">Call a client from their chat. If you miss a call, your assistant picks up.</Empty></div> : (
         <div className="card list">
           {data.map((c) => {
-            const Icon = c.direction === 'assistant_outbound' ? PhoneOutgoing : c.handled_by === 'assistant' ? Bot : ['missed', 'no_answer', 'declined'].includes(c.status) ? PhoneMissed : PhoneIncoming
+            const Icon = c.direction === 'assistant_outbound' ? PhoneOutgoing : c.handled_by === 'assistant' ? Bot : ['missed', 'no_answer', 'declined'].includes(c.status) ? PhoneMissed : c.media === 'video' ? Video : PhoneIncoming
             return (
               <div key={c.id} className="list-item clickable" onClick={() => setOpen(c)}>
                 <Avatar name={c.other?.name} initials={c.other?.initials} size="sm" />
@@ -54,11 +56,11 @@ export function CallsPage() {
             <div className="col gap-8">
               {open.transcript.map((t, i) => (
                 <div key={i} className={`bubble-row ${t.role === 'client' ? '' : 'mine'}`} style={{ maxWidth: '90%' }}>
-                  <div className={`bubble ${t.role === 'assistant' ? 'assistant' : ''}`}><div className="bubble-who">{t.role === 'client' ? open.other?.name : open.assistant_name || 'Assistant'}</div><Markdown text={t.text} compact /></div>
+                  <div className={`bubble ${t.role === 'assistant' ? 'assistant' : ''}`}><div className="bubble-who">{t.name || (t.role === 'client' ? open.other?.name : open.assistant_name || 'Assistant')}</div><Markdown text={t.text} compact /></div>
                 </div>
               ))}
             </div>
-          ) : <p className="muted small">Calls between people aren't recorded.</p>}
+          ) : <p className="muted small">{open.status === 'ended' && open.transcribe ? 'Nothing was transcribed on this call.' : 'No transcript for this call.'}</p>}
         </Modal>
       )}
     </div>

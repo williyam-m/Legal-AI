@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   Bell, BookOpen, Bot, Briefcase, CalendarDays, FileText, Home, Inbox, LogOut, Menu, MessageSquare, Moon,
-  PenLine, Phone, Scale, Search, Settings, ShieldCheck, Sun, UserRound, Users,
+  PenLine, Phone, Scale, Search, Settings, ShieldCheck, Sun, UserCog, UserRound, Users,
 } from 'lucide-react'
 import { api } from '../lib/api'
 import { useAuth } from '../lib/auth'
@@ -17,6 +17,7 @@ const LAWYER_NAV = [
   { to: '/lawyer', label: 'Home', icon: Home, end: true },
   { to: '/lawyer/requests', label: 'Requests', icon: Inbox, badge: 'requests' },
   { to: '/lawyer/clients', label: 'Clients', icon: Users },
+  { to: '/lawyer/team', label: 'Team & handovers', icon: UserCog, badge: 'handovers' },
   { to: '/lawyer/cases', label: 'Cases', icon: Briefcase },
   { to: '/lawyer/calendar', label: 'Calendar', icon: CalendarDays },
   { to: '/lawyer/messages', label: 'Messages', icon: MessageSquare, badge: 'unread' },
@@ -32,6 +33,7 @@ const LAWYER_NAV = [
   { section: 'Account' },
   { to: '/lawyer/profile', label: 'Profile & practice', icon: UserRound },
 ]
+const STAFF_HIDDEN = new Set(['/lawyer/profile'])
 const CLIENT_NAV = [
   { to: '/client', label: 'Home', icon: Home, end: true },
   { to: '/client/find-lawyer', label: 'Find a lawyer', icon: Search },
@@ -47,18 +49,20 @@ const CLIENT_NAV = [
 ]
 
 function useCounts(isLawyer) {
-  const [counts, setCounts] = useState({ unread: 0, requests: 0 })
+  const [counts, setCounts] = useState({ unread: 0, requests: 0, handovers: 0 })
   const load = async () => {
-    const [u, r] = await Promise.all([
+    const [u, r, h] = await Promise.all([
       api('/conversations/unread').catch(() => ({ unread: 0 })),
       isLawyer ? api('/engagements', { query: { status: 'requested' } }).catch(() => []) : Promise.resolve([]),
+      isLawyer ? api('/handovers', { query: { status: 'requested' } }).catch(() => []) : Promise.resolve([]),
     ])
-    setCounts({ unread: u.unread, requests: r.length })
+    setCounts({ unread: u.unread, requests: r.length, handovers: h.length })
   }
   useEffect(() => { load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
   useEvent('message.new', load)
   useEvent('conversation.read', load)
   useEvent('engagement.updated', load)
+  useEvent('handover.updated', load)
   useEvent('legalai:counts', load)
   useEffect(() => {
     const h = () => load()
@@ -138,14 +142,15 @@ function AssistantStatus() {
 }
 
 export default function Shell() {
-  const { user, isLawyer, logout } = useAuth()
+  const { user, isLawyer, isStaff, logout } = useAuth()
   const [theme, toggleTheme] = useTheme()
   const [navOpen, setNavOpen] = useState(false)
   const [menu, setMenu] = useState(false)
   const location = useLocation()
   const navigate = useNavigate()
   const counts = useCounts(isLawyer)
-  const nav = isLawyer ? LAWYER_NAV : CLIENT_NAV
+  // Support staff work the same client workspace; only lawyers have a public directory profile.
+  const nav = isLawyer ? (isStaff ? [...LAWYER_NAV.filter((n) => !STAFF_HIDDEN.has(n.to)), { to: '/lawyer/account', label: 'Account', icon: Settings }] : LAWYER_NAV) : CLIENT_NAV
   useEffect(() => { setNavOpen(false) }, [location.pathname])
 
   const current = nav.filter((n) => n.to).sort((a, b) => b.to.length - a.to.length)
@@ -171,11 +176,11 @@ export default function Shell() {
                 <Avatar name={user.full_name} initials={user.initials} size="sm" ink />
                 <div className="grow">
                   <div className="small strong ellipsis">{user.display_name}</div>
-                  <div className="tiny muted ellipsis">{isLawyer ? user.practice?.name : user.email}</div>
+                  <div className="tiny muted ellipsis">{isLawyer ? `${isStaff ? 'Support team · ' : ''}${user.practice?.name || ''}` : user.email}</div>
                 </div>
               </div>
               <Popover open={menu} onClose={() => setMenu(false)} style={{ bottom: 52, left: 0 }}>
-                <button className="menu-item" onClick={() => { setMenu(false); navigate(isLawyer ? '/lawyer/profile' : '/client/settings') }}><Settings />Settings</button>
+                <button className="menu-item" onClick={() => { setMenu(false); navigate(isLawyer ? (isStaff ? '/lawyer/account' : '/lawyer/profile') : '/client/settings') }}><Settings />Settings</button>
                 <button className="menu-item" onClick={toggleTheme}>{theme === 'dark' ? <Sun /> : <Moon />}{theme === 'dark' ? 'Light mode' : 'Dark mode'}</button>
                 <hr style={{ margin: '4px 0' }} />
                 <button className="menu-item" onClick={async () => { await logout(); navigate('/') }}><LogOut />Sign out</button>

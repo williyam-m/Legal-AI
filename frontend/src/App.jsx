@@ -2,7 +2,7 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import PublicLayout from './components/PublicLayout'
 import Shell from './components/Shell'
 import { Empty, PageLoader } from './components/ui'
-import { homeFor, useAuth } from './lib/auth'
+import { homeFor, isPractice, useAuth } from './lib/auth'
 import { ClientHome, MyLawyers } from './pages/client/ClientPages'
 import AssistantSettings from './pages/lawyer/AssistantSettings'
 import { ClientDetail, ClientsList } from './pages/lawyer/Clients'
@@ -12,6 +12,7 @@ import { AccountSettings, CallsPage, DocumentsPage, LawyerProfileSettings } from
 import Research from './pages/lawyer/Research'
 import { AnalysisView, ReviewPage } from './pages/lawyer/Review'
 import Requests from './pages/lawyer/Requests'
+import TeamPage from './pages/lawyer/Team'
 import { AcceptInvite, SignIn, SignUp } from './pages/public/Auth'
 import ForClients from './pages/public/ForClients'
 import ForLawyers from './pages/public/ForLawyers'
@@ -29,7 +30,7 @@ function RequireRole({ role, children }) {
   const location = useLocation()
   if (!ready) return <div className="page"><PageLoader /></div>
   if (!user) return <Navigate to={`/signin?next=${encodeURIComponent(location.pathname + location.search)}`} replace />
-  if (user.role !== role) return <Navigate to={homeFor(user)} replace />
+  if (role === 'lawyer' ? !isPractice(user) : user.role !== role) return <Navigate to={homeFor(user)} replace />
   return children
 }
 
@@ -62,6 +63,7 @@ export default function App() {
         <Route path="requests" element={<Requests />} />
         <Route path="clients" element={<ClientsList />} />
         <Route path="clients/:clientId" element={<ClientDetail />} />
+        <Route path="team" element={<TeamPage />} />
         <Route path="cases" element={<Cases />} />
         <Route path="cases/:caseId" element={<CaseDetail />} />
         <Route path="calendar" element={<CalendarPage />} />
@@ -78,6 +80,7 @@ export default function App() {
         <Route path="guides" element={<GuidesList base="/lawyer/guides" embedded />} />
         <Route path="guides/:slug" element={<GuideDetail base="/lawyer/guides" embedded />} />
         <Route path="profile" element={<LawyerProfileSettings />} />
+        <Route path="account" element={<AccountSettings />} />
       </Route>
 
       <Route path="client" element={<RequireRole role="client"><Shell /></RequireRole>}>
