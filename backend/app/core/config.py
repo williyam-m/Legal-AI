@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     app_name: str = "Legal AI"
     secret_key: str = "change-me"
     encryption_key: str = "change-me"
+    encryption_previous_keys: str = ""  # comma-separated old keys, still readable after a rotation
     public_base_url: str = "http://localhost:5180"
     cors_origins: str = "http://localhost:5180"
     cookie_secure: bool = False
@@ -86,6 +87,10 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def encryption_previous_key_list(self) -> list[str]:
+        return [k.strip() for k in self.encryption_previous_keys.split(",") if k.strip()]
 
     @property
     def stun_url_list(self) -> list[str]:

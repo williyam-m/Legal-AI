@@ -16,6 +16,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from cryptography.fernet import Fernet, InvalidToken
 
+from app.core import crypto
 from app.core.config import settings
 
 _hasher = PasswordHasher()  # argon2id with library defaults
@@ -134,14 +135,20 @@ def constant_time_equals(a: str, b: str) -> bool:
 
 
 # ---------------------------------------------------------------- encryption at rest
+# New values use AES-256-GCM (core.crypto); Fernet tokens written by earlier versions stay readable.
 _fernet = Fernet(base64.urlsafe_b64encode(hashlib.sha256(settings.encryption_key.encode()).digest()))
 
 
 def encrypt(value: str) -> str:
-    return _fernet.encrypt(value.encode()).decode()
+    return crypto.encrypt_text(value)
 
 
 def decrypt(value: str) -> str | None:
+    if crypto.is_encrypted(value):
+        try:
+            return crypto.decrypt_text(value)
+        except crypto.DecryptionError:
+            return None
     try:
         return _fernet.decrypt(value.encode()).decode()
     except InvalidToken:
