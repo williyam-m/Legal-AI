@@ -77,6 +77,46 @@ try {
   if (process.env.SPOKEN) {
     await lawyer.waitForSelector('.call-cc-line', { timeout: 60000 }).then(() => ok('live caption from the transcript')).catch(() => fail('no live caption'))
   }
+  // Live transcript sits at the bottom, just above the controls, and can be dragged.
+  await lawyer.evaluate(() => { // a sample line, so the dock has something to show without real speech
+    const cc = document.querySelector('.call-cc'); if (!cc) return
+    cc.classList.remove('empty')
+    if (!cc.children.length) cc.insertAdjacentHTML('beforeend', '<div class="call-cc-line"><b>Test</b><span>sample caption</span></div>')
+  })
+  const dock = await lawyer.evaluate(() => {
+    const cc = document.querySelector('.call-cc')?.getBoundingClientRect()
+    const actions = document.querySelector('.call-overlay .call-actions')?.getBoundingClientRect()
+    return cc && actions ? { ccBottom: cc.bottom, ccTop: cc.top, actionsTop: actions.top, vh: innerHeight, x: cc.x + cc.width / 2, y: cc.y + cc.height / 2 } : null
+  })
+  if (!dock) fail('transcript dock not rendered')
+  else if (dock.ccBottom <= dock.actionsTop + 1 && dock.ccTop > dock.vh / 2) ok('transcript docked above the call controls')
+  else fail(`transcript not at the bottom: ${JSON.stringify(dock)}`)
+  if (dock) {
+    await lawyer.mouse.move(dock.x, dock.y); await lawyer.mouse.down()
+    await lawyer.mouse.move(dock.x - 120, dock.y - 200, { steps: 8 }); await lawyer.mouse.up()
+    const moved = await lawyer.evaluate(() => document.querySelector('.call-cc')?.getBoundingClientRect().top)
+    moved < dock.ccTop - 150 ? ok('transcript can be dragged') : fail(`transcript did not move (${dock.ccTop} -> ${moved})`)
+  }
+  // Minimise to a floating card and back; the call keeps running.
+  await lawyer.click('button[aria-label="Minimise call"]')
+  await lawyer.waitForSelector('.call-mini', { timeout: 5000 }).then(() => ok('call minimised to a floating card')).catch(() => fail('minimise did not work'))
+  const miniOk = await lawyer.evaluate(() => !document.querySelector('.call-overlay') && !!document.querySelector('.call-mini video.from-peer'))
+  miniOk ? ok('minimised card shows the other side\'s video') : fail('minimised card missing video')
+  await lawyer.click('button[aria-label="Expand call"]')
+  await lawyer.waitForSelector('.call-overlay video.from-peer', { timeout: 5000 }).then(() => ok('call expanded again')).catch(() => fail('expand did not restore the call'))
+  // Document Picture-in-Picture (when the browser offers it): the call moves into a pop-out window.
+  if (await lawyer.evaluate(() => 'documentPictureInPicture' in window)) {
+    await lawyer.click('.call-corner button[aria-label="Pop out"]')
+    const pip = await lawyer.waitForFunction(() => {
+      const w = window.documentPictureInPicture?.window
+      return w && w.document.querySelector('.call-mini.pip') && document.querySelector('.call-pill')
+    }, null, { timeout: 8000 }).then(() => true).catch(() => false)
+    if (pip) {
+      ok('call popped out to picture-in-picture')
+      await lawyer.click('.call-pill')
+      await lawyer.waitForSelector('.call-overlay', { timeout: 5000 }).then(() => ok('back to the tab from picture-in-picture')).catch(() => fail('could not return from picture-in-picture'))
+    } else console.log('skip  document picture-in-picture not available in this browser mode')
+  } else console.log('skip  document picture-in-picture not supported here')
   await lawyer.click('button[aria-label="Turn camera off"]')
   await client.waitForFunction(() => !document.querySelector('.call-overlay video.from-peer'), null, { timeout: 15000 })
     .then(() => ok('camera off reaches the other side')).catch(() => fail('camera off not reflected'))

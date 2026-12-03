@@ -73,9 +73,11 @@ try {
   // AI bar dictation: the mic button toggles - press to talk, press again to stop
   const mic = l.locator('.ai-panel .composer button[aria-label="Speak"]')
   if (await mic.count()) {
-    await mic.click(); await l.waitForTimeout(1500)
+    await mic.click()
     const stopBtn = l.locator('.ai-panel .composer button[aria-label="Stop recording"]')
-    if (!(await stopBtn.count())) problems.push('[lawyer] dictation did not start')
+    // Opening the microphone can take a moment ("Cancel recording" meanwhile); wait for the recording state.
+    await stopBtn.waitFor({ timeout: 8000 }).catch(() => {})
+    if (!(await stopBtn.count())) problems.push(`[lawyer] dictation did not start (${(await l.locator('.ai-panel .composer button').evaluateAll((bs) => bs.map((x) => x.getAttribute('aria-label')))).join(', ')})`)
     else {
       await stopBtn.click()
       await l.waitForFunction(() => !document.querySelector('.ai-panel button[aria-label="Stop recording"]'), null, { timeout: 3000 })
