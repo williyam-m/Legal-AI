@@ -222,4 +222,4 @@ async def get_for_lawyer(db: AsyncSession, principal: Any, outreach_id: uuid.UUI
 
 
 def lawyer_label(user: User) -> str:
-    return display_name(user.full_name, "lawyer")
+    return display_name(user.full_name, user.role)

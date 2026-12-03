@@ -300,7 +300,7 @@ async def book_appointment(
     await notify(
         db, client.id, kind="appointment.booked",
         title=f"Appointment {'confirmed' if ev.status == 'confirmed' else 'requested'}: {when}",
-        body=f"{mode_label.capitalize()} with {display_name(lawyer.full_name, 'lawyer')}",
+        body=f"{mode_label.capitalize()} with {display_name(lawyer.full_name, lawyer.role)}",
         link="/client/calendar", tenant_id=tenant_id,
     )
     publish_after_commit(db, [lawyer.id, client.id], "calendar.updated", {"id": str(ev.id)})
@@ -341,7 +341,7 @@ async def create_event(db: AsyncSession, principal: Any, data: Any) -> CalendarE
         await planner.plan_appointment(db, ev)
         await notify(
             db, client.id, kind="calendar.event", title=f"{ev.title} · {fmt_datetime(ev.starts_at)}",
-            body=f"Added by {display_name(principal.user.full_name, 'lawyer')}", link="/client/calendar",
+            body=f"Added by {display_name(principal.user.full_name, principal.user.role)}", link="/client/calendar",
             tenant_id=principal.tenant_id,
         )
     publish_after_commit(db, [principal.id] + ([client.id] if client else []), "calendar.updated", {"id": str(ev.id)})
@@ -406,7 +406,7 @@ async def cancel_event(db: AsyncSession, principal: Any, event_id: uuid.UUID, re
     if principal.is_lawyer and ev.client_id and ev.share_with_client:
         await notify(
             db, ev.client_id, kind="calendar.cancelled", title=f"Cancelled: appointment on {when}",
-            body=f"{display_name(principal.user.full_name, 'lawyer')} cancelled this appointment{suffix}",
+            body=f"{display_name(principal.user.full_name, principal.user.role)} cancelled this appointment{suffix}",
             link="/client/calendar", tenant_id=ev.tenant_id, priority="high",
         )
     elif not principal.is_lawyer:

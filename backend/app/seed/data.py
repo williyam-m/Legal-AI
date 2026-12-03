@@ -125,6 +125,12 @@ LAWYERS: list[dict] = [
     },
 ]
 
+# Support staff who join a demo lawyer's practice (handovers between lawyer and support team).
+STAFF: list[dict] = [
+    {"email": "meera.support@demo.legalai.in", "full_name": "Meera Iyer", "phone": "+919840033001",
+     "practice_of": "karthik.subramanian@demo.legalai.in", "role": "staff"},
+]
+
 CLIENTS: list[dict] = [
     {"email": "ravi.kumar@demo.legalai.in", "full_name": "Ravi Kumar", "phone": "+919840022001",
      "state": "Tamil Nadu", "district": "Chennai", "preferred_language": "en"},

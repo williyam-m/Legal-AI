@@ -139,7 +139,7 @@ class Ctx:
 
     @property
     def lawyer_name(self) -> str:
-        return display_name(self.lawyer.full_name, "lawyer")
+        return display_name(self.lawyer.full_name, self.lawyer.role)
 
     @property
     def client_first(self) -> str:
@@ -967,7 +967,7 @@ async def respond(
     except Exception:
         log.exception("assistant turn failed")
         return Turn(
-            reply=f"Sorry, I couldn't handle that just now. I've made sure {display_name(lawyer.full_name, 'lawyer')} "
+            reply=f"Sorry, I couldn't handle that just now. I've made sure {display_name(lawyer.full_name, lawyer.role)} "
                   "sees your message.",
             intent="error", language="en", memo=dict(memo or {}), meta={},
         )

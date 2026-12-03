@@ -55,7 +55,7 @@ def active_rule(cfg: AssistantConfig, kind: str) -> ReminderRule | None:
 
 # ---------------------------------------------------------------- message texts
 def lawyer_label(lawyer: User | None) -> str:
-    return display_name(lawyer.full_name, "lawyer") if lawyer else "your lawyer"
+    return display_name(lawyer.full_name, lawyer.role) if lawyer else "your lawyer"
 
 
 def hearing_text(lawyer: User | None, case: Case, h: Hearing) -> str:

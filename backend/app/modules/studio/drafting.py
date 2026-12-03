@@ -281,7 +281,7 @@ async def generate(db: AsyncSession, draft_id: uuid.UUID) -> None:
                     body = translated
         else:
             kind_label = tpl.FREEFORM_KINDS.get(draft.kind, "document")
-            lawyer_name = display_name(principal.user.full_name, "lawyer")
+            lawyer_name = display_name(principal.user.full_name, principal.user.role)
             text = await llm.complete([
                 ("system", FREEFORM_PROMPT.format(kind=kind_label, language=studio.language_name(draft.language),
                                                   lawyer=lawyer_name)),

@@ -85,7 +85,7 @@ def card(profile: LawyerProfile, user: User, *, online: bool = False) -> dict[st
     return {
         "id": user.id,
         "slug": profile.slug,
-        "name": display_name(user.full_name, "lawyer"),
+        "name": display_name(user.full_name, user.role),
         "initials": initials(user.full_name),
         "headline": profile.headline,
         "practice_areas": [{"key": a, "label": practice_area_label(a)} for a in profile.practice_areas],
@@ -119,7 +119,7 @@ async def search(
     page: int,
     page_size: int,
 ) -> dict[str, Any]:
-    base = [User.is_active.is_(True)]
+    base = [User.is_active.is_(True), User.role == "lawyer"]
     if practice_area:
         base.append(LawyerProfile.practice_areas.contains([practice_area]))
     if language:
@@ -193,7 +193,7 @@ async def get_profile_row(db: AsyncSession, slug: str) -> tuple[LawyerProfile, U
         await db.execute(
             select(LawyerProfile, User)
             .join(User, User.id == LawyerProfile.user_id)
-            .where(LawyerProfile.slug == slug, User.is_active.is_(True))
+            .where(LawyerProfile.slug == slug, User.is_active.is_(True), User.role == "lawyer")
         )
     ).first()
     if not row:

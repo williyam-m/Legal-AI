@@ -81,7 +81,7 @@ async def render_feed(db: AsyncSession, raw: str) -> str | None:
         return None
     since = now_utc() - timedelta(days=60)
     stmt = select(CalendarEvent).where(CalendarEvent.starts_at >= since, CalendarEvent.source != "google")
-    if user.role == "lawyer":
+    if user.role in ("lawyer", "staff"):
         stmt = stmt.where(CalendarEvent.owner_id == user.id)
     else:
         stmt = stmt.where(
@@ -97,7 +97,7 @@ async def render_feed(db: AsyncSession, raw: str) -> str | None:
     now = _stamp(now_utc())
     for ev in events:
         title = ev.title
-        if user.role != "lawyer" and ev.kind == "appointment":
+        if user.role == "client" and ev.kind == "appointment":
             title = "Appointment with your lawyer"
         lines += [
             "BEGIN:VEVENT",

@@ -17,6 +17,7 @@ from app.modules.auth.models import User
 from app.modules.tenants.models import TenantMember
 
 DB = Annotated[AsyncSession, Depends(get_db)]
+PRACTICE_ROLES = ("lawyer", "staff")
 
 
 @dataclass(slots=True)
@@ -37,7 +38,16 @@ class Principal:
 
     @property
     def is_lawyer(self) -> bool:
-        return self.user.role == "lawyer"
+        """Practice side: lawyers and support staff work from the same workspace."""
+        return self.user.role in PRACTICE_ROLES
+
+    @property
+    def is_staff(self) -> bool:
+        return self.user.role == "staff"
+
+    @property
+    def is_owner(self) -> bool:
+        return self.member_role == "owner"
 
     @property
     def is_client(self) -> bool:
@@ -60,7 +70,7 @@ async def principal_for_user_id(db: AsyncSession, user_id: uuid.UUID) -> Princip
     if user is None or not user.is_active:
         raise unauthorized()
     principal = Principal(user=user)
-    if user.role == "lawyer":
+    if user.role in PRACTICE_ROLES:
         row = (
             await db.execute(
                 select(TenantMember.tenant_id, TenantMember.role)
@@ -102,7 +112,7 @@ async def get_optional_principal(request: Request, db: DB) -> Principal | None:
 
 async def require_lawyer(principal: Principal = Depends(get_principal)) -> Principal:
     if not principal.is_lawyer or principal.tenant_id is None:
-        raise forbidden("This area is only for lawyers.")
+        raise forbidden("This area is only for lawyers and their team.")
     return principal
 
 

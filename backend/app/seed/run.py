@@ -24,7 +24,7 @@ from app.modules.cases.schemas import CaseCreate, HearingCreate, NoteCreate, Tas
 from app.modules.chat.service import get_or_create_conversation, post_message
 from app.modules.knowledge import service as knowledge
 from app.modules.lawyers.service import create_practice
-from app.seed.data import CLIENTS, LAWYERS
+from app.seed.data import CLIENTS, LAWYERS, STAFF
 
 log = logging.getLogger("seed")
 
@@ -89,6 +89,33 @@ async def seed_clients(db, password_hash: str) -> dict[str, User]:
     return out
 
 
+async def seed_staff(db, password_hash: str, lawyers: dict[str, User]) -> None:
+    """Colleagues in a demo practice, so matters can be handed between the lawyer and the support team."""
+    from app.modules.assistant.config import default_config
+    from app.modules.assistant.models import AssistantSettings
+    from app.modules.tenants.models import TenantMember
+
+    for spec in STAFF:
+        if await db.scalar(select(User.id).where(User.email == spec["email"])):
+            continue
+        owner = lawyers[spec["practice_of"]]
+        owner_profile = await db.get(LawyerProfile, owner.id)
+        user = User(email=spec["email"], phone=spec["phone"], password_hash=password_hash, full_name=spec["full_name"],
+                    role=spec["role"], preferred_language="en", state=owner.state, district=owner.district, is_demo=True)
+        db.add(user)
+        await db.flush()
+        db.add(TenantMember(tenant_id=owner_profile.tenant_id, user_id=user.id, role=spec["role"]))
+        db.add(LawyerProfile(
+            user_id=user.id, tenant_id=owner_profile.tenant_id, slug=f"team-{user.id.hex[:10]}",
+            headline="Support team", bio="", practice_areas=list(owner_profile.practice_areas), courts=[],
+            languages=list(owner_profile.languages), state=owner_profile.state, district=owner_profile.district,
+            office_address=owner_profile.office_address, accepting_clients=False, availability="available",
+        ))
+        db.add(AssistantSettings(lawyer_id=user.id, tenant_id=owner_profile.tenant_id, config=default_config(user.full_name)))
+        log.info("support staff created: %s", spec["full_name"])
+    await db.flush()
+
+
 async def seed_matter(db, lawyer: User, client: User) -> None:
     """One active engagement with a cheque-bounce case, a hearing, tasks and a short chat."""
     profile = await db.get(LawyerProfile, lawyer.id)
@@ -150,6 +177,7 @@ async def run(demo: bool) -> None:
         password_hash = hash_password(settings.demo_password)
         lawyers = await seed_lawyers(db, password_hash)
         clients = await seed_clients(db, password_hash)
+        await seed_staff(db, password_hash, lawyers)
         await commit(db)
         await seed_matter(db, lawyers["karthik.subramanian@demo.legalai.in"], clients["ravi.kumar@demo.legalai.in"])
         await commit(db)

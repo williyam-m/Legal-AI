@@ -87,7 +87,7 @@ async def authenticate(db: AsyncSession, email: str, password: str) -> User:
 
 
 async def tenant_for(db: AsyncSession, user: User) -> uuid.UUID | None:
-    if user.role != "lawyer":
+    if user.role not in ("lawyer", "staff"):
         return None
     return await db.scalar(
         select(TenantMember.tenant_id)
@@ -196,6 +196,20 @@ async def user_payload(db: AsyncSession, user: User) -> dict[str, Any]:
                 "verified": profile.verified,
                 "accepting_clients": profile.accepting_clients,
             }
+    if user.role in ("lawyer", "staff"):
+        row = (
+            await db.execute(
+                select(Tenant, TenantMember.role)
+                .join(TenantMember, TenantMember.tenant_id == Tenant.id)
+                .where(TenantMember.user_id == user.id)
+                .order_by(TenantMember.created_at)
+                .limit(1)
+            )
+        ).first()
+        if row:
+            tenant, member_role = row
+            data["practice"] = {"id": tenant.id, "name": tenant.name, "slug": tenant.slug, "kind": tenant.kind}
+            data["member_role"] = member_role
     return data
 
 

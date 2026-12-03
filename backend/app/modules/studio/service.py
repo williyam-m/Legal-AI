@@ -139,7 +139,7 @@ async def matter_facts(
     lawyer = principal.user
     profile = await db.get(LawyerProfile, lawyer.id)
     tenant = await db.get(Tenant, principal.tenant_id) if principal.tenant_id else None
-    values["lawyer.name"], labels["lawyer.name"] = display_name(lawyer.full_name, "lawyer"), "Your profile"
+    values["lawyer.name"], labels["lawyer.name"] = display_name(lawyer.full_name, lawyer.role), "Your profile"
     office = (profile.office_address if profile else None) or (tenant.address if tenant else None) or ""
     if office:
         values["lawyer.office"], labels["lawyer.office"] = office, "Your profile"
