@@ -566,16 +566,25 @@ async def refresh_brief(db: AsyncSession, case_id: uuid.UUID, *, force: bool = F
     next_steps = _str_list((lawyer_json or {}).get("next_steps"), 5) or fallback["next_steps"]
     risks = _str_list((lawyer_json or {}).get("risks"), 4) if lawyer_json else fallback["risks"]
 
+    values = {
+        "summary": summary, "client_summary": client_summary, "key_facts": key_facts,
+        "next_steps": next_steps, "risks": risks, "source_hash": source_hash,
+        "generated_by": "assistant" if (lawyer_json or client_json) else "fallback",
+    }
+    # The LLM calls take seconds; a concurrent refresh may have created the row meanwhile.
     if brief is None:
-        brief = CaseMemory(case_id=case.id, tenant_id=case.tenant_id)
-        db.add(brief)
-    brief.summary = summary
-    brief.client_summary = client_summary
-    brief.key_facts = key_facts
-    brief.next_steps = next_steps
-    brief.risks = risks
-    brief.source_hash = source_hash
-    brief.generated_by = "assistant" if (lawyer_json or client_json) else "fallback"
+        brief = await db.get(CaseMemory, case.id, populate_existing=True)
+    if brief is None:
+        try:
+            async with db.begin_nested():
+                brief = CaseMemory(case_id=case.id, tenant_id=case.tenant_id, **values)
+                db.add(brief)
+        except IntegrityError:
+            brief = await db.get(CaseMemory, case.id, populate_existing=True)
+            if brief is None:
+                raise
+    for key, value in values.items():
+        setattr(brief, key, value)
     await db.flush()
     publish_after_commit(db, [case.lead_lawyer_id, case.client_id], "case.updated", {"case_id": str(case.id), "kind": "brief"})
     return brief
