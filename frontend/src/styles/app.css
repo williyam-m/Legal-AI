@@ -208,8 +208,11 @@
 .call-remote.screen { object-fit: contain; }
 .call-self { position: absolute; right: 20px; bottom: 120px; width: min(240px, 32vw); aspect-ratio: 16 / 10; object-fit: cover; border-radius: 14px; border: 2px solid rgba(255, 255, 255, 0.5); background: #000; z-index: 3; box-shadow: var(--shadow-lg); }
 .mirror { transform: scaleX(-1); }
-.call-rec { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; opacity: 0.85; }
-.call-rec .rec-dot { width: 7px; height: 7px; background: currentColor; }
+.call-badges { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 14px; }
+.call-overlay.video .call-badges { justify-content: flex-start; }
+.call-rec { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; opacity: 0.85; }
+.call-rec svg { flex: none; }
+.call-rec .rec-dot { width: 7px; height: 7px; flex: none; background: currentColor; }
 /* bottom stack: live transcript docked just above the controls (draggable), then the controls */
 .call-bottom { display: flex; flex-direction: column; align-items: center; gap: 14px; width: 100%; position: relative; z-index: 4; }
 .call-cc-dock { width: min(720px, 100%); display: flex; justify-content: center; }

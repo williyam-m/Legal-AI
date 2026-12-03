@@ -655,8 +655,12 @@ function CallScreen({ call, phase, elapsed, muted, media, onMute, onCamera, onSh
             {media.remoteMedia.screen && phase === 'live' && ' · sharing their screen'}
             {media.sharing && ' · you are sharing your screen'}
           </div>
-          {recording && <div className="call-rec mt-8"><span className="rec-dot" />Transcribing · saved to the case file</div>}
-          {phase === 'live' && <div className="call-rec mt-4" title="Media is encrypted in transit (DTLS-SRTP); transcripts are encrypted when stored"><Lock size={12} />Encrypted</div>}
+          {(recording || phase === 'live') && (
+            <div className="call-badges mt-8">
+              {recording && <span className="call-rec"><span className="rec-dot" />Transcribing</span>}
+              {phase === 'live' && <span className="call-rec" title="Media is encrypted in transit (DTLS-SRTP); transcripts are encrypted when stored"><Lock size={12} />Encrypted</span>}
+            </div>
+          )}
         </div>
       </div>
       {phase === 'calling' && fallback && (
