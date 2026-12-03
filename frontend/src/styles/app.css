@@ -203,20 +203,53 @@
 .call-overlay.video .call-btn { border-color: rgba(255, 255, 255, 0.4); color: #fff; background: rgba(0, 0, 0, 0.45); }
 .call-overlay.video .call-btn.on, .call-overlay.video .call-btn.solid { background: #fff; color: #111; border-color: #fff; }
 .call-overlay.video .call-actions { position: relative; z-index: 2; }
+.call-overlay.video .call-bottom { margin-top: auto; }
 .call-remote { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; z-index: 0; }
 .call-remote.screen { object-fit: contain; }
 .call-self { position: absolute; right: 20px; bottom: 120px; width: min(240px, 32vw); aspect-ratio: 16 / 10; object-fit: cover; border-radius: 14px; border: 2px solid rgba(255, 255, 255, 0.5); background: #000; z-index: 3; box-shadow: var(--shadow-lg); }
 .mirror { transform: scaleX(-1); }
 .call-rec { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; opacity: 0.85; }
 .call-rec .rec-dot { width: 7px; height: 7px; background: currentColor; }
-.call-cc { width: min(720px, 100%); display: flex; flex-direction: column; gap: 6px; position: relative; z-index: 2; }
+/* bottom stack: live transcript docked just above the controls (draggable), then the controls */
+.call-bottom { display: flex; flex-direction: column; align-items: center; gap: 14px; width: 100%; position: relative; z-index: 4; }
+.call-cc-dock { width: min(720px, 100%); display: flex; justify-content: center; }
+.call-cc { width: 100%; display: flex; flex-direction: column; gap: 6px; position: relative; cursor: grab; touch-action: none; user-select: none; border-radius: 14px; outline: none; }
+.call-cc:active { cursor: grabbing; }
+.call-cc:focus-visible { box-shadow: 0 0 0 2px currentColor; }
+.call-cc.empty { display: none; }
 .call-cc-line { display: flex; gap: 8px; align-items: baseline; padding: 8px 14px; border-radius: 12px; font-size: 15px; line-height: 1.35; background: color-mix(in srgb, var(--invert-fg) 10%, transparent); overflow-wrap: anywhere; }
-.call-overlay.video .call-cc-line { background: rgba(0, 0, 0, 0.55); }
+.call-overlay.video .call-cc-line { background: rgba(0, 0, 0, 0.6); backdrop-filter: blur(6px); }
 .call-cc-line b { flex: none; font-weight: 600; opacity: 0.8; }
+.call-btn.sm { width: 40px; height: 40px; }
+.call-btn.sm svg { width: 18px; height: 18px; }
+.call-corner { position: absolute; top: 20px; right: 20px; display: flex; gap: 8px; z-index: 5; }
+/* minimised call: a draggable floating card */
+.call-mini { position: fixed; right: 20px; bottom: 84px; z-index: 110; width: 300px; border-radius: 18px; overflow: hidden; background: var(--invert-bg); color: var(--invert-fg); box-shadow: var(--shadow-lg); cursor: grab; touch-action: none; user-select: none; animation: pop 0.2s var(--ease); display: flex; flex-direction: column; }
+.call-mini:active { cursor: grabbing; }
+.call-mini .avatar { background: transparent; color: var(--invert-fg); border: 2px solid color-mix(in srgb, var(--invert-fg) 30%, transparent); }
+.call-mini .call-btn { border-color: color-mix(in srgb, var(--invert-fg) 35%, transparent); color: var(--invert-fg); }
+.call-mini .call-btn.on, .call-mini .call-btn.solid { background: var(--invert-fg); color: var(--invert-bg); border-color: var(--invert-fg); }
+.call-mini-video { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; background: #000; display: block; }
+.call-mini-video.screen { object-fit: contain; }
+.call-mini-avatar { display: grid; place-items: center; padding: 18px 0 4px; }
+.call-mini-bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px 0; }
+.call-mini-who { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.call-mini-state { font-size: 12px; opacity: 0.7; display: flex; align-items: center; gap: 4px; }
+.call-mini-state .rec-dot, .call-pill .rec-dot { width: 6px; height: 6px; background: currentColor; border-radius: 50%; display: inline-block; }
+.call-mini-cc { margin: 8px 12px 0; padding: 6px 10px; border-radius: 10px; font-size: 12.5px; line-height: 1.35; background: color-mix(in srgb, var(--invert-fg) 12%, transparent); overflow-wrap: anywhere; }
+.call-mini-actions { display: flex; gap: 8px; justify-content: center; padding: 12px; }
+/* inside Document Picture-in-Picture the card fills the small window */
+.pip-body { margin: 0; background: var(--invert-bg); }
+.call-mini.pip { position: static; width: 100vw; min-height: 100vh; border-radius: 0; box-shadow: none; cursor: default; animation: none; }
+.call-mini.pip.has-video .call-mini-video { aspect-ratio: auto; height: calc(100vh - 118px); }
+.call-pill { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); z-index: 110; display: inline-flex; align-items: center; gap: 10px; padding: 8px 16px; border-radius: 999px; border: 0; background: var(--invert-bg); color: var(--invert-fg); box-shadow: var(--shadow-lg); cursor: pointer; font-size: 13px; }
+.call-pill-go { opacity: 0.65; }
 @media (max-width: 640px) {
   .call-actions { gap: 10px; flex-wrap: wrap; justify-content: center; }
   .call-btn { width: 52px; height: 52px; }
-  .call-self { bottom: 150px; right: 12px; }
+  .call-self { bottom: 190px; right: 12px; }
+  .call-mini { right: 12px; bottom: 76px; width: min(300px, calc(100vw - 24px)); }
+  .call-pill-go { display: none; }
 }
 .incoming-card { position: fixed; top: 20px; right: 20px; z-index: 115; width: min(360px, calc(100vw - 32px)); padding: 18px; border-radius: 18px; background: var(--invert-bg); color: var(--invert-fg); box-shadow: var(--shadow-lg); animation: pop 0.2s var(--ease); }
 

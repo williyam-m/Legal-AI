@@ -1,7 +1,11 @@
 /* Calls: peer-to-peer voice and video with screen sharing (relay fallback), live transcripts saved to the
    case file, incoming-call alerts and assistant-handled calls. */
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
-import { Bot, Captions, Keyboard, Mic, MicOff, MonitorOff, MonitorUp, Phone, PhoneOff, Send, Square, Video, VideoOff } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import {
+  Bot, Captions, Keyboard, Lock, Maximize2, Mic, MicOff, Minimize2, MonitorOff, MonitorUp, Phone, PhoneOff, PictureInPicture2,
+  Send, Square, Video, VideoOff,
+} from 'lucide-react'
 import { api } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { CallTranscriber, LiveVoiceSession, liveVoiceSupported } from '../lib/liveCall'
@@ -112,6 +116,66 @@ class Peer {
 
 const CAMERA = { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' }
 export const screenShareSupported = () => typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getDisplayMedia
+// Document Picture-in-Picture (Chromium 116+) pops the whole call UI out; plain video PiP is the fallback.
+const docPipSupported = () => typeof window !== 'undefined' && 'documentPictureInPicture' in window
+const popOutSupported = () => docPipSupported() || (typeof document !== 'undefined' && !!document.pictureInPictureEnabled)
+
+/** The page's styles and theme, copied into a Picture-in-Picture window. */
+function copyStyles(win) {
+  for (const node of document.head.querySelectorAll('style, link[rel="stylesheet"]')) {
+    const copy = node.cloneNode(true)
+    if (copy.tagName === 'LINK') copy.href = node.href // absolute, the PiP document has no base URL of its own
+    win.document.head.appendChild(copy)
+  }
+  win.document.documentElement.setAttribute('data-theme', document.documentElement.getAttribute('data-theme') || 'light')
+  win.document.title = document.title
+  win.document.body.className = 'pip-body'
+}
+
+/** Drag an element with the mouse, touch or arrow keys; it stays inside the window. */
+function useDraggable() {
+  const [pos, setPos] = useState({ x: 0, y: 0 })
+  const drag = useRef(null)
+  const move = (el, dx, dy, from) => {
+    const r = el.getBoundingClientRect()
+    const win = el.ownerDocument.defaultView
+    const x = Math.min(Math.max(dx, -r.left), win.innerWidth - r.right)
+    const y = Math.min(Math.max(dy, -r.top), win.innerHeight - r.bottom)
+    setPos({ x: from.x + x, y: from.y + y })
+  }
+  const bind = {
+    onPointerDown: (e) => {
+      if (e.button !== 0 || e.target.closest('button, input, a')) return
+      drag.current = { id: e.pointerId, sx: e.clientX, sy: e.clientY, from: pos, el: e.currentTarget, base: e.currentTarget.getBoundingClientRect() }
+      e.currentTarget.setPointerCapture(e.pointerId)
+    },
+    onPointerMove: (e) => {
+      const d = drag.current
+      if (!d || d.id !== e.pointerId) return
+      const win = d.el.ownerDocument.defaultView
+      const x = Math.min(Math.max(e.clientX - d.sx, -d.base.left), win.innerWidth - d.base.right)
+      const y = Math.min(Math.max(e.clientY - d.sy, -d.base.top), win.innerHeight - d.base.bottom)
+      setPos({ x: d.from.x + x, y: d.from.y + y })
+    },
+    onPointerUp: (e) => { if (drag.current?.id === e.pointerId) drag.current = null },
+    onPointerCancel: (e) => { if (drag.current?.id === e.pointerId) drag.current = null },
+    onKeyDown: (e) => {
+      const step = e.shiftKey ? 60 : 20
+      const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key]
+      if (!d || e.target !== e.currentTarget) return
+      e.preventDefault()
+      move(e.currentTarget, d[0], d[1], pos)
+    },
+  }
+  return { bind, style: { transform: `translate(${pos.x}px, ${pos.y}px)` } }
+}
+
+/** What the call screens show: status line, whose video, recording state. */
+function callStatus(call, phase, elapsed, media) {
+  const status = phase === 'calling' ? 'Ringing…' : phase === 'connecting' ? 'Connecting…' : phase === 'ended' ? 'Call ended' : duration(elapsed)
+  const remoteVideo = phase === 'live' && (media.remoteMedia.camera || media.remoteMedia.screen) && media.remoteStream
+  return { status, remoteVideo, recording: media.transcript === 'on' }
+}
 
 export function CallProvider({ children }) {
   const toast = useToast()
@@ -127,6 +191,9 @@ export function CallProvider({ children }) {
   const [remoteStream, setRemoteStream] = useState(null)
   const [captions, setCaptions] = useState([])    // live transcript lines (both sides)
   const [transcript, setTranscript] = useState('idle') // idle | on | off | unavailable
+  const [view, setView] = useState('full')        // full | mini | pip (people calls only)
+  const [pipWin, setPipWin] = useState(null)      // Document Picture-in-Picture window
+  const pipRef = useRef(null)
   const peer = useRef(null)
   const local = useRef(null)      // microphone (+ camera) stream
   const screen = useRef(null)     // screen-share stream
@@ -142,6 +209,40 @@ export function CallProvider({ children }) {
     peer.current?.signal({ type: 'media', ...mediaRef.current })
   }
 
+  /* -------- minimise / pop out -------- */
+  const closePip = () => {
+    const w = pipRef.current
+    pipRef.current = null
+    setPipWin(null)
+    setView('full')
+    if (w && !w.closed) w.close()
+  }
+
+  const popOut = async () => {
+    if (pipRef.current) { pipRef.current.focus(); return }
+    if (docPipSupported()) {
+      try {
+        const w = await window.documentPictureInPicture.requestWindow({ width: 360, height: 320 })
+        copyStyles(w)
+        pipRef.current = w
+        // Closing the pop-out (its own X or "Back to tab") brings the call back into the page.
+        w.addEventListener('pagehide', () => { if (pipRef.current === w) { pipRef.current = null; setPipWin(null); setView('full') } })
+        setPipWin(w)
+        setView('pip')
+        return
+      } catch { /* fall back to video Picture-in-Picture */ }
+    }
+    const video = document.querySelector('video.from-peer')
+    if (video && document.pictureInPictureEnabled) {
+      video.requestPictureInPicture().catch(() => toast("Couldn't pop out the video.", { error: true }))
+      return
+    }
+    setView('mini')
+    toast("This browser can't pop calls out - the call is minimised instead.")
+  }
+
+  const backToTab = () => { closePip(); window.focus() }
+
   const cleanup = useCallback((message) => {
     transcriber.current?.close(); transcriber.current = null
     peer.current?.close(); peer.current = null; peerPromise.current = null
@@ -153,10 +254,14 @@ export function CallProvider({ children }) {
     mediaRef.current = { camera: false, screen: false }
     setMuted(false); setCamera(false); setSharing(false); setRemoteMedia({ camera: false, screen: false })
     setLocalStream(null); setRemoteStream(null); setTranscript('idle')
+    closePip()
     setPhase((p) => (p === 'idle' ? 'idle' : 'ended'))
     setTimeout(() => { setCall(null); setPhase('idle'); setElapsed(0); setCaptions([]) }, message ? 1600 : 0)
     if (message) toast(message)
-  }, [toast])
+  }, [toast]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The assistant's call screen is always full size.
+  useEffect(() => { if (phase === 'assistant') closePip() }, [phase]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (phase !== 'live' && phase !== 'assistant') return undefined
@@ -409,8 +514,21 @@ export function CallProvider({ children }) {
       {call && phase !== 'idle' && (
         phase === 'assistant'
           ? <AssistantCall call={call} elapsed={elapsed} onEnd={hangup} />
-          : <CallScreen call={call} phase={phase} elapsed={elapsed} muted={muted} media={media}
-              onMute={toggleMute} onCamera={toggleCamera} onShare={toggleShare} onEnd={hangup} onAssistant={toAssistant} />
+          : view === 'mini'
+            ? <CallMini call={call} phase={phase} elapsed={elapsed} muted={muted} media={media}
+                onMute={toggleMute} onEnd={hangup} onExpand={() => setView('full')} onPopOut={popOut} />
+            : view === 'pip' && pipWin
+              ? <>
+                  {createPortal(
+                    <CallMini pip call={call} phase={phase} elapsed={elapsed} muted={muted} media={media}
+                      onMute={toggleMute} onEnd={hangup} onExpand={backToTab} />,
+                    pipWin.document.body,
+                  )}
+                  <CallPill call={call} phase={phase} elapsed={elapsed} media={media} onReturn={backToTab} />
+                </>
+              : <CallScreen call={call} phase={phase} elapsed={elapsed} muted={muted} media={media}
+                  onMute={toggleMute} onCamera={toggleCamera} onShare={toggleShare} onEnd={hangup} onAssistant={toAssistant}
+                  onMinimize={() => setView('mini')} onPopOut={popOut} />
       )}
     </CallContext.Provider>
   )
@@ -450,32 +568,84 @@ function StreamVideo({ stream, muted = true, className, mirror = false }) {
   return <video ref={ref} className={`${className || ''} ${mirror ? 'mirror' : ''}`} autoPlay playsInline muted={muted} />
 }
 
-/** Live transcript lines, newest last; the call screen shows the latest two. */
-function CallCaptions({ lines, me }) {
-  const recent = lines.slice(-2)
-  if (!recent.length) return null
+/** Live transcript lines, newest last. Docked just above the call controls; drag it anywhere on screen. */
+function CallCaptions({ lines, me, count = 2 }) {
+  const { bind, style } = useDraggable()
+  const recent = lines.slice(-count)
   return (
-    <div className="call-cc" aria-live="polite">
-      {recent.map((l, i) => (
-        <div key={`${l.at}-${i}`} className="call-cc-line"><b>{l.speaker_id === me ? 'You' : l.name}</b><span>{captionTail(l.text, 140)}</span></div>
-      ))}
+    <div className="call-cc-dock">
+      <div className={`call-cc ${recent.length ? '' : 'empty'}`} style={style} {...bind} tabIndex={0} role="log" aria-live="polite"
+        aria-label="Live transcript - drag, or use the arrow keys, to move it" title="Drag to move">
+        {recent.map((l, i) => (
+          <div key={`${l.at}-${i}`} className="call-cc-line"><b>{l.speaker_id === me ? 'You' : l.name}</b><span>{captionTail(l.text, 140)}</span></div>
+        ))}
+      </div>
     </div>
   )
 }
 
-function CallScreen({ call, phase, elapsed, muted, media, onMute, onCamera, onShare, onEnd, onAssistant }) {
+/** Small floating call window (minimised in the page, or inside Picture-in-Picture). */
+function CallMini({ call, phase, elapsed, muted, media, onMute, onEnd, onExpand, onPopOut, pip = false }) {
+  const { user } = useAuth()
+  const { bind, style } = useDraggable()
+  const { status, remoteVideo, recording } = callStatus(call, phase, elapsed, media)
+  const last = media.captions.at(-1)
+  return (
+    <div className={`call-mini ${pip ? 'pip' : ''} ${remoteVideo ? 'has-video' : ''}`} role="dialog" aria-label="Call (minimised)"
+      style={pip ? undefined : style} {...(pip ? {} : bind)}>
+      {remoteVideo
+        ? <StreamVideo stream={media.remoteStream} className={`call-mini-video from-peer ${media.remoteMedia.screen ? 'screen' : ''}`} />
+        : <div className="call-mini-avatar"><Avatar name={call.other?.name} initials={call.other?.initials} size="lg" /></div>}
+      <div className="call-mini-bar">
+        <div className="grow" style={{ minWidth: 0 }}>
+          <div className="call-mini-who">{call.other?.name}</div>
+          <div className="call-mini-state">{status}{recording && <> · <span className="rec-dot" /> Transcribing</>}</div>
+        </div>
+      </div>
+      {last && phase === 'live' && (
+        <div className="call-mini-cc" aria-live="polite"><b>{last.speaker_id === user?.id ? 'You' : last.name}</b> {captionTail(last.text, 90)}</div>
+      )}
+      <div className="call-mini-actions">
+        {phase !== 'calling' && (
+          <button className={`call-btn sm ${muted ? 'on' : ''}`} onClick={onMute} aria-label={muted ? 'Unmute' : 'Mute'}>{muted ? <MicOff /> : <Mic />}</button>
+        )}
+        {onPopOut && popOutSupported() && (
+          <button className="call-btn sm" onClick={onPopOut} aria-label="Pop out"><PictureInPicture2 /></button>
+        )}
+        <button className="call-btn sm" onClick={onExpand} aria-label={pip ? 'Back to tab' : 'Expand call'}><Maximize2 /></button>
+        <button className="call-btn sm solid" onClick={onEnd} aria-label="End call"><PhoneOff /></button>
+      </div>
+    </div>
+  )
+}
+
+/** While the call is popped out, a pill in the page shows it is still running. */
+function CallPill({ call, phase, elapsed, media, onReturn }) {
+  const { status, recording } = callStatus(call, phase, elapsed, media)
+  return (
+    <button className="call-pill" onClick={onReturn} aria-label="Return to call">
+      <span className="rec-dot" />
+      <span><b>{call.other?.name}</b> · {status}{recording ? ' · Transcribing' : ''}</span>
+      <span className="call-pill-go">Picture-in-picture · return</span>
+    </button>
+  )
+}
+
+function CallScreen({ call, phase, elapsed, muted, media, onMute, onCamera, onShare, onEnd, onAssistant, onMinimize, onPopOut }) {
   const { user } = useAuth()
   const [cc, setCc] = useState(true)
   const fallback = call.assistant_fallback && call.direction === 'client_to_lawyer' && !call.incoming
-  const status = phase === 'calling' ? 'Ringing…' : phase === 'connecting' ? 'Connecting…' : phase === 'ended' ? 'Call ended' : duration(elapsed)
-  const remoteVideo = phase === 'live' && (media.remoteMedia.camera || media.remoteMedia.screen) && media.remoteStream
+  const { status, remoteVideo, recording } = callStatus(call, phase, elapsed, media)
   const localVideo = media.sharing ? media.screenStream : media.camera ? media.localStream : null
   const video = remoteVideo || localVideo
-  const recording = media.transcript === 'on'
   return (
     <div className={`call-overlay ${video ? 'video' : ''}`} role="dialog" aria-label={call.media === 'video' ? 'Video call' : 'Call'}>
       {remoteVideo && <StreamVideo stream={media.remoteStream} className={`call-remote from-peer ${media.remoteMedia.screen ? 'screen' : ''}`} />}
       {localVideo && <StreamVideo stream={localVideo} className={remoteVideo ? 'call-self' : 'call-remote'} mirror={!media.sharing} />}
+      <div className="call-corner">
+        {popOutSupported() && <button className="call-btn sm" onClick={onPopOut} aria-label="Pop out" title="Picture-in-picture"><PictureInPicture2 /></button>}
+        <button className="call-btn sm" onClick={onMinimize} aria-label="Minimise call" title="Minimise"><Minimize2 /></button>
+      </div>
       <div className="call-top">
         {!remoteVideo && <span className={phase === 'calling' ? 'pulse-ring' : ''}><Avatar name={call.other?.name} initials={call.other?.initials} size="xl" /></span>}
         <div>
@@ -486,12 +656,14 @@ function CallScreen({ call, phase, elapsed, muted, media, onMute, onCamera, onSh
             {media.sharing && ' · you are sharing your screen'}
           </div>
           {recording && <div className="call-rec mt-8"><span className="rec-dot" />Transcribing · saved to the case file</div>}
+          {phase === 'live' && <div className="call-rec mt-4" title="Media is encrypted in transit (DTLS-SRTP); transcripts are encrypted when stored"><Lock size={12} />Encrypted</div>}
         </div>
       </div>
       {phase === 'calling' && fallback && (
         <p className="state" style={{ maxWidth: 360 }}>If they don't pick up in {call.ring_seconds}s, {call.assistant_name} will take your call.</p>
       )}
-      {cc && phase === 'live' && <CallCaptions lines={media.captions} me={user?.id} />}
+      <div className="call-bottom">
+      {cc && phase === 'live' && call.transcribe && <CallCaptions lines={media.captions} me={user?.id} />}
       <div className="call-actions">
         {phase !== 'calling' && (
           <div><button className={`call-btn ${muted ? 'on' : ''}`} onClick={onMute} aria-label={muted ? 'Unmute' : 'Mute'}>{muted ? <MicOff /> : <Mic />}</button><div className="call-label">{muted ? 'Unmute' : 'Mute'}</div></div>
@@ -509,6 +681,7 @@ function CallScreen({ call, phase, elapsed, muted, media, onMute, onCamera, onSh
           <div><button className="call-btn" onClick={onAssistant} aria-label="Talk to the assistant"><Bot /></button><div className="call-label">Assistant</div></div>
         )}
         <div><button className="call-btn solid" onClick={onEnd} aria-label="End call"><PhoneOff /></button><div className="call-label">End</div></div>
+      </div>
       </div>
     </div>
   )
