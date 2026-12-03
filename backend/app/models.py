@@ -8,6 +8,7 @@ from app.modules.cases.models import Case, CaseEvent, CaseNote, CaseTask, Hearin
 from app.modules.chat.models import Conversation, ConversationParticipant, Message
 from app.modules.documents.models import Document
 from app.modules.engagements.models import Engagement
+from app.modules.handovers.models import Handover
 from app.modules.knowledge.models import KnowledgeArticle, KnowledgeChunk
 from app.modules.lawyers.models import LawyerProfile, LawyerReview
 from app.modules.memory.models import CaseMemory, MemoryItem
@@ -18,7 +19,7 @@ from app.modules.tenants.models import Tenant, TenantMember
 __all__ = [
     "Analysis", "AssistantAction", "AssistantSettings", "Base", "CalendarConnection", "CalendarEvent", "Call",
     "Case", "CaseEvent", "CaseMemory", "CaseNote", "CaseTask", "Conversation",
-    "ConversationParticipant", "Document", "Draft", "DraftTemplate", "DraftVersion", "Engagement", "Hearing",
+    "ConversationParticipant", "Document", "Draft", "DraftTemplate", "DraftVersion", "Engagement", "Handover", "Hearing",
     "KnowledgeArticle", "KnowledgeChunk", "LawyerProfile", "LawyerReview", "MemoryItem", "Message",
     "Notification", "Outreach", "Playbook", "RefreshToken", "Tenant", "TenantMember", "User",
 ]

@@ -23,6 +23,7 @@ from app.modules.chat.router import router as chat_router
 from app.modules.dashboard.router import router as dashboard_router
 from app.modules.documents.router import router as documents_router
 from app.modules.engagements.router import router as engagements_router
+from app.modules.handovers.router import router as handovers_router
 from app.modules.health.router import router as health_router
 from app.modules.india.router import router as india_router
 from app.modules.knowledge.router import router as knowledge_router
@@ -72,7 +73,7 @@ def create_app() -> FastAPI:
     for r in (
         health_router, auth_router, india_router, lawyers_router, engagements_router, cases_router,
         calendar_router, chat_router, calls_router, documents_router, knowledge_router, assistant_router,
-        notifications_router, voice_router, dashboard_router, realtime_router, studio_router,
+        notifications_router, voice_router, dashboard_router, realtime_router, studio_router, handovers_router,
     ):
         api.include_router(r)
     app.include_router(api)

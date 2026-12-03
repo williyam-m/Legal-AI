@@ -226,17 +226,42 @@ async def _load_source(db: AsyncSession, source_type: str, source_id: uuid.UUID)
         if call.summary:
             lines.append(f"Summary: {call.summary}")
         for turn in call.transcript or []:
-            role = "Client" if turn.get("role") == "client" else (
+            role = turn.get("name") or ("Client" if turn.get("role") == "client" else (
                 "Assistant" if turn.get("role") == "assistant" else "Lawyer"
-            )
+            ))
             lines.append(f"{role}: {turn.get('text', '')}")
         if not lines:
             return None
-        who = "the assistant" if call.handled_by == "assistant" else "the lawyer"
+        who = "the assistant" if call.handled_by == "assistant" else "the office"
+        kind = "Video call" if call.media == "video" else "Call"
         return {
             "tenant_id": call.tenant_id, "case_id": case_id, "client_id": call.client_id,
-            "title": f"Call with {who} on {fmt_date(call.created_at)}", "text": "\n".join(lines),
+            "title": f"{kind} with {who} on {fmt_date(call.created_at)}", "text": "\n".join(lines),
             "visibility": "client",
+        }
+
+    if source_type == "handover":
+        from app.modules.handovers.models import Handover
+
+        handover = await db.get(Handover, source_id)
+        if handover is None or handover.status != "completed":
+            return None
+        people = {u.id: u for u in (await db.scalars(
+            select(User).where(User.id.in_([x for x in (handover.from_user_id, handover.to_user_id) if x]))
+        )).all()}
+        src, dst = people.get(handover.from_user_id), people.get(handover.to_user_id)
+        head = (f"Handover on {fmt_date(handover.completed_at or handover.created_at)} from "
+                f"{display_name(src.full_name, src.role) if src else 'the office'} to "
+                f"{display_name(dst.full_name, dst.role) if dst else 'the office'}")
+        body = [head]
+        if handover.summary:
+            body.append(handover.summary)
+        if handover.note:
+            body.append(f"Note: {handover.note}")
+        body.append(handover.brief)
+        return {
+            "tenant_id": handover.tenant_id, "case_id": None, "client_id": handover.client_id,
+            "title": head, "text": "\n\n".join(b for b in body if b), "visibility": "internal",
         }
     return None
 

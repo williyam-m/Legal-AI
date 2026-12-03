@@ -41,7 +41,8 @@ def serialize(e: Engagement, lawyer: User | None = None, client: User | None = N
         "closed_at": e.closed_at,
     }
     if lawyer is not None:
-        data["lawyer"] = {"id": lawyer.id, "name": display_name(lawyer.full_name, "lawyer"), "initials": initials(lawyer.full_name)}
+        data["lawyer"] = {"id": lawyer.id, "name": display_name(lawyer.full_name, lawyer.role),
+                          "initials": initials(lawyer.full_name), "role": lawyer.role}
     if client is not None:
         data["client"] = {
             "id": client.id,
@@ -142,12 +143,12 @@ async def accept(db: AsyncSession, principal: Any, engagement_id: uuid.UUID, mes
     from app.modules.chat.service import post_message
 
     lawyer = await db.get(User, e.lawyer_id)
-    await post_message(db, conv, sender=None, sender_type="system", body=f"{display_name(lawyer.full_name, 'lawyer')} accepted your consultation request.", trigger_assistant=False)
+    await post_message(db, conv, sender=None, sender_type="system", body=f"{display_name(lawyer.full_name, lawyer.role)} accepted your consultation request.", trigger_assistant=False)
     if message and message.strip():
         await post_message(db, conv, sender=principal.user, sender_type="lawyer", body=message.strip(), trigger_assistant=False)
     await notify(
         db, e.client_id, kind="engagement.accepted",
-        title=f"{display_name(lawyer.full_name, 'lawyer')} accepted your request",
+        title=f"{display_name(lawyer.full_name, lawyer.role)} accepted your request",
         body="You can now chat, call and share documents.",
         link="/client/lawyers", tenant_id=e.tenant_id,
     )
@@ -163,7 +164,7 @@ async def decline(db: AsyncSession, principal: Any, engagement_id: uuid.UUID, re
     lawyer = await db.get(User, e.lawyer_id)
     await notify(
         db, e.client_id, kind="engagement.declined",
-        title=f"{display_name(lawyer.full_name, 'lawyer')} couldn't take up your request",
+        title=f"{display_name(lawyer.full_name, lawyer.role)} couldn't take up your request",
         body=e.decline_reason or "You can reach out to another lawyer from the directory.",
         link="/client/find-lawyer", tenant_id=e.tenant_id,
     )
@@ -280,7 +281,7 @@ async def add_client(db: AsyncSession, principal: Any, data: Any) -> dict[str, A
     if invite_link is None:
         await notify(
             db, user.id, kind="engagement.accepted",
-            title=f"{display_name(principal.user.full_name, 'lawyer')} added you as a client",
+            title=f"{display_name(principal.user.full_name, principal.user.role)} added you as a client",
             body="You can now chat, call and share documents.", link="/client", tenant_id=principal.tenant_id,
         )
     return {"client_id": user.id, "engagement_id": existing.id, "invite_link": invite_link}
@@ -369,12 +370,18 @@ async def client_detail(db: AsyncSession, principal: Any, client_id: uuid.UUID) 
             select(Case).where(Case.tenant_id == principal.tenant_id, Case.client_id == client_id).order_by(Case.updated_at.desc())
         )
     ).all()
+    from app.modules.cases.service import case_summary
+    from app.modules.handovers.service import _person as handler_person
+    from app.modules.handovers.service import current_handler, member_role
+
+    handler_id = await current_handler(db, principal.tenant_id, client_id)
     conv_id = await db.scalar(
         select(Conversation.id).where(
-            Conversation.tenant_id == principal.tenant_id, Conversation.client_id == client_id, Conversation.lawyer_id == principal.id
+            Conversation.tenant_id == principal.tenant_id, Conversation.client_id == client_id,
+            Conversation.lawyer_id == principal.id,
         )
     )
-    from app.modules.cases.service import case_summary
+    handler = await db.get(User, handler_id) if handler_id else None
 
     presence = await online_map([client.id])
     return {
@@ -392,6 +399,8 @@ async def client_detail(db: AsyncSession, principal: Any, client_id: uuid.UUID) 
             f"{settings.public_base_url.rstrip('/')}/invite/{invite_token(client)}" if client.must_change_password else None
         ),
         "conversation_id": conv_id,
+        "handler": handler_person(handler, await member_role(db, principal.tenant_id, handler.id)) if handler else None,
+        "viewer_id": principal.id,
         "engagements": [serialize(e) for e in engagements],
         "cases": [await case_summary(db, c) for c in cases],
     }
