@@ -28,3 +28,8 @@ e2e/.auth/
 
 # ai instructions
 .zcode/
+# vercel
+.vercel/
+# supabase CLI cache (link state, CLI version)
+supabase/.temp/
+supabase/.branches/

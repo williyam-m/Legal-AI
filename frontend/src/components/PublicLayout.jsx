@@ -5,8 +5,20 @@ import { homeFor, useAuth } from '../lib/auth'
 import { useTheme } from '../lib/hooks'
 import { Logo } from './ui'
 
-export function SiteHeader() {
+function AccountActions() {
   const { user } = useAuth()
+  return user ? (
+    <Link to={homeFor(user)} className="btn btn-primary">Open dashboard</Link>
+  ) : (
+    <>
+      <Link to="/signin" className="btn btn-ghost hide-sm">Sign in</Link>
+      <Link to="/signup" className="btn btn-primary">Get started</Link>
+    </>
+  )
+}
+
+// In early access mode there is no auth provider: only landing links, guides and the early access CTA are shown.
+export function SiteHeader({ earlyAccess = false }) {
   const [theme, toggleTheme] = useTheme()
   const [scrolled, setScrolled] = useState(false)
   useEffect(() => {
@@ -22,25 +34,18 @@ export function SiteHeader() {
         <nav className="site-nav">
           <NavLink to="/for-clients" className={({ isActive }) => (isActive ? 'on' : '')}>For clients</NavLink>
           <NavLink to="/for-lawyers" className={({ isActive }) => (isActive ? 'on' : '')}>For lawyers</NavLink>
-          <NavLink to="/lawyers" className={({ isActive }) => (isActive ? 'on' : '')}>Find a lawyer</NavLink>
+          {!earlyAccess && <NavLink to="/lawyers" className={({ isActive }) => (isActive ? 'on' : '')}>Find a lawyer</NavLink>}
           <NavLink to="/guides" className={({ isActive }) => (isActive ? 'on' : '')}>Know your rights</NavLink>
         </nav>
         <div className="grow" />
         <button className="btn btn-ghost btn-icon" onClick={toggleTheme} aria-label="Toggle dark mode">{theme === 'dark' ? <Sun /> : <Moon />}</button>
-        {user ? (
-          <Link to={homeFor(user)} className="btn btn-primary">Open dashboard</Link>
-        ) : (
-          <>
-            <Link to="/signin" className="btn btn-ghost hide-sm">Sign in</Link>
-            <Link to="/signup" className="btn btn-primary">Get started</Link>
-          </>
-        )}
+        {earlyAccess ? <Link to="/early-access" className="btn btn-primary">Get early access</Link> : <AccountActions />}
       </div>
     </header>
   )
 }
 
-export function SiteFooter() {
+export function SiteFooter({ earlyAccess = false }) {
   return (
     <footer className="site-foot">
       <div className="container">
@@ -49,18 +54,36 @@ export function SiteFooter() {
             <Logo />
             <p className="mt-8" style={{ maxWidth: 320 }}>Find the right lawyer near you, and stay on top of your matter from the first consultation to the final order.</p>
           </div>
-          <div>
-            <h5>Clients</h5>
-            <Link to="/for-clients">How it works</Link>
-            <Link to="/lawyers">Find a lawyer</Link>
-            <Link to="/guides">Know your rights</Link>
-          </div>
-          <div>
-            <h5>Lawyers</h5>
-            <Link to="/for-lawyers">Why Legal AI</Link>
-            <Link to="/signup?role=lawyer">Join as a lawyer</Link>
-            <Link to="/signin">Sign in</Link>
-          </div>
+          {earlyAccess ? (
+            <>
+              <div>
+                <h5>Clients</h5>
+                <Link to="/for-clients">How it works</Link>
+                <Link to="/guides">Know your rights</Link>
+                <Link to="/early-access">Get early access</Link>
+              </div>
+              <div>
+                <h5>Lawyers</h5>
+                <Link to="/for-lawyers">Why Legal AI</Link>
+                <Link to="/early-access?role=lawyer">Get early access</Link>
+              </div>
+            </>
+          ) : (
+            <>
+              <div>
+                <h5>Clients</h5>
+                <Link to="/for-clients">How it works</Link>
+                <Link to="/lawyers">Find a lawyer</Link>
+                <Link to="/guides">Know your rights</Link>
+              </div>
+              <div>
+                <h5>Lawyers</h5>
+                <Link to="/for-lawyers">Why Legal AI</Link>
+                <Link to="/signup?role=lawyer">Join as a lawyer</Link>
+                <Link to="/signin">Sign in</Link>
+              </div>
+            </>
+          )}
           <div>
             <h5>Helplines</h5>
             <a href="tel:112">Emergency · 112</a>
@@ -80,14 +103,14 @@ export function SiteFooter() {
   )
 }
 
-export default function PublicLayout() {
+export default function PublicLayout({ earlyAccess = false }) {
   const { pathname } = useLocation()
   useEffect(() => { window.scrollTo(0, 0) }, [pathname])
   return (
     <>
-      <SiteHeader />
+      <SiteHeader earlyAccess={earlyAccess} />
       <main><Outlet /></main>
-      <SiteFooter />
+      <SiteFooter earlyAccess={earlyAccess} />
     </>
   )
 }

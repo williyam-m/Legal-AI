@@ -117,6 +117,9 @@
 .site-foot h5 { color: var(--fg); font-size: 13px; margin: 0 0 12px; }
 .site-foot a { display: block; padding: 4px 0; }
 .site-foot a:hover { color: var(--fg); }
+.early-access .center { text-align: center; }
+.early-access-card { width: min(480px, 100%); margin: 40px auto 0; padding: 28px; }
+.hp-field { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
 .disclaimer { margin-top: 36px; padding-top: 20px; border-top: 1px solid var(--line); font-size: 12px; line-height: 1.6; }
 
 @media (max-width: 960px) {
