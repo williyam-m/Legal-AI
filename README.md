@@ -4,6 +4,9 @@
 
 Legal AI connects people with the right advocate in their district and keeps both sides in step from the first consultation to the final order. Clients always know where their case stands. Lawyers run their whole practice from one workspace, with a personal AI assistant that answers clients, books meetings and sends reminders while they are in court.
 
+- **Live:** https://legalai-in.vercel.app/
+- **Product Demo:** https://youtu.be/c4YbWMqTW9o
+
 ---
 
 ## Contents
