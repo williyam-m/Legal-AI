@@ -54,6 +54,25 @@ export default function Home() {
 
       <Ticker items={TICKER} />
 
+      <section className="band demo">
+        <div className="container narrow">
+          <ScrubHead className="center">
+            <span className="kicker">Product demo</span>
+            <h2 className="h2">See Legal AI <span className="serif">in action.</span></h2>
+          </ScrubHead>
+          <div className="video-frame">
+            <iframe
+              src="https://www.youtube.com/embed/c4YbWMqTW9o?si=TVLPclR7ClCinL3C"
+              title="Legal AI product demo"
+              loading="lazy"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              referrerPolicy="strict-origin-when-cross-origin"
+              allowFullScreen
+            />
+          </div>
+        </div>
+      </section>
+
       <section className="band">
         <div className="container">
           <ScrubHead className="center">
