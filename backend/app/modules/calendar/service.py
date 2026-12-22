@@ -66,7 +66,9 @@ async def sync_hearing_event(db: AsyncSession, case: Case, hearing: Hearing) -> 
     ev.location = location[:255] or None
     ev.starts_at = hearing.starts_at
     ev.ends_at = hearing.ends_at or hearing.starts_at + timedelta(hours=1)
-    ev.status = "cancelled" if hearing.status == "cancelled" else "confirmed"
+    # Preserve past appearances, but a future adjournment must leave calendars and busy slots.
+    inactive = hearing.status == "cancelled" or (hearing.status != "scheduled" and hearing.starts_at >= now_utc())
+    ev.status = "cancelled" if inactive else "confirmed"
     await db.flush()
     _push_google(db, ev)
     publish_after_commit(db, [ev.owner_id, ev.client_id], "calendar.updated", {"id": str(ev.id)})
@@ -138,14 +140,23 @@ async def list_events(
     titles = {}
     if case_ids:
         titles = dict((await db.execute(select(Case.id, Case.title).where(Case.id.in_(case_ids)))).all())
-    return [
-        serialize_event(
-            e, viewer_is_lawyer=principal.is_lawyer,
-            other_name=people.get(e.client_id if principal.is_lawyer else e.owner_id),
-            case_title=titles.get(e.case_id),
+    hearing_ids = [event.hearing_id for event in events if event.hearing_id]
+    attendance = {}
+    if hearing_ids:
+        attendance = dict((await db.execute(select(Hearing.id, Hearing.client_must_attend).where(
+            Hearing.id.in_(hearing_ids),
+        ))).all())
+    result = []
+    for event in events:
+        item = serialize_event(
+            event, viewer_is_lawyer=principal.is_lawyer,
+            other_name=people.get(event.client_id if principal.is_lawyer else event.owner_id),
+            case_title=titles.get(event.case_id),
         )
-        for e in events
-    ]
+        if event.hearing_id in attendance:
+            item["client_must_attend"] = attendance[event.hearing_id]
+        result.append(item)
+    return result
 
 
 async def upcoming_for_client(

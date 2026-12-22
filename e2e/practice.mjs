@@ -2,9 +2,8 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 
-const base = process.env.BASE || 'http://localhost:5181'
-assert(['localhost', '127.0.0.1'].includes(new URL(base).hostname))
-const password = process.env.DEMO_PASSWORD || 'Demo@1234'
+import { base, password, workspaceSession } from './workspace.mjs'
+
 const browser = await chromium.launch()
 const errors = []
 const token = Date.now()
@@ -12,24 +11,7 @@ const button = (page, name) => page.getByRole('button', { name, exact: true })
 const shots = process.env.SHOTS
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-async function session(email, width) {
-  const page = await browser.newPage({ viewport: { width, height: 900 } })
-  page.setDefaultTimeout(18000)
-  page.on('pageerror', e => errors.push(e.message))
-  const res = await page.request.post(base + '/api/auth/login', { data: { email: email + '@demo.legalai.in', password } })
-  assert.equal(res.status(), 200)
-  const auth = await res.json()
-  await page.addInitScript(() => localStorage.setItem('legalai.session', '1'))
-  const api = async (path, options = {}, status = 200) => {
-    const r = await page.request.fetch(base + '/api' + path, {
-      ...options, headers: { Authorization: 'Bearer ' + auth.access_token },
-    })
-    assert.equal(r.status(), status, path + ' · ' + r.status())
-    if (status >= 400 || status === 204) return
-    return r.headers()['content-type'].includes('json') ? r.json() : r.body()
-  }
-  return { page, api, user: auth.user, post: (path, data, status) => api(path, { method: 'POST', data }, status) }
-}
+const session = (email, width) => workspaceSession(browser, errors, email, width)
 
 async function ready(who, path, status) {
   for (let i = 0; i < 80; i++) {
@@ -172,6 +154,8 @@ try {
     file: { name: 'invoice.txt', mimeType: 'text/plain', buffer: Buffer.from('Invoice No 1050 for delivery of paper. Total INR 12.') } } }, 201)
   await ready(law, '/documents/' + invoice.id, 'ready')
   await page.goto(base + '/lawyer/tasks')
+  await page.getByRole('button', { name: /^Review files/ }).click()
+  await page.waitForURL(/view=review/)
   await page.getByLabel('Search tasks').fill(title)
   await button(page.locator('li').filter({ hasText: title }), 'Review file').click()
   await fits(page, 'mobile-review')

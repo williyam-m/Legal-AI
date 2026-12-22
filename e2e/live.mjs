@@ -182,6 +182,12 @@ try {
   // lawyer goes "In court" -> assistant takes the call
   await lawyer.goto(`${BASE}/lawyer`); await lawyer.click('.segmented button:has-text("In court")'); await lawyer.waitForTimeout(800)
   await client.reload(); await client.waitForSelector('.thread-head')
+  let micFrames = 0
+  client.on('websocket', ws => {
+    if (new URL(ws.url()).pathname.endsWith('/live')) {
+      ws.on('framesent', frame => { if (typeof frame.payload !== 'string') micFrames++ })
+    }
+  })
   await client.click('button[aria-label="Call"]')
   await client.waitForSelector('.call-overlay .who', { timeout: 15000 })
   // Captions are a single line that follows the speaker; collect everything it shows.
@@ -214,9 +220,10 @@ try {
   }
   await client.click('button[aria-label="Type instead"]')
   await client.waitForSelector('.call-overlay input', { timeout: 60000 })
+  const pausedAt = micFrames
   const typedAt = (await captions()).length
   await client.fill('.call-overlay input', 'When is my next hearing?'); await client.keyboard.press('Enter')
-  await client.waitForFunction((n) => window.__captions.slice(n).some((c) => c.who === 'bot'), typedAt, { timeout: 120000 })
+  await client.waitForFunction((n) => window.__captions.slice(n).some((c) => c.who === 'bot' && /hearing/i.test(c.t)), typedAt, { timeout: 120000 })
     .then(() => ok('assistant answered on the call')).catch(() => fail('no assistant answer on call'))
   await client.waitForTimeout(1500)
   const all = await captions()
@@ -225,6 +232,12 @@ try {
   banned ? fail(`turn prompt shown: "${banned.t}"`) : ok('no turn prompts in the caption')
   const wrapped = all.find((c) => c.h > 48) // one line of caption text plus padding
   wrapped ? fail(`caption wrapped onto more lines (${Math.round(wrapped.h)}px): ${wrapped.t.slice(0, 60)}`) : ok('captions stay within one line')
+  if (pausedAt > 0 && pausedAt === micFrames) ok('no microphone frames sent while typing')
+  else fail(`unexpected microphone frame counts during typing (${pausedAt} to ${micFrames})`)
+  await client.click('.call-overlay button[aria-label="Return to voice"]')
+  await client.waitForTimeout(500)
+  if (micFrames > pausedAt) ok('microphone resumes after returning to voice')
+  else fail('no microphone frames after returning to voice')
   // Muting is shown by the mute button only: no notice or dark pill replaces the caption.
   await client.click('.call-overlay button[aria-label="Mute"]')
   await client.waitForTimeout(600)

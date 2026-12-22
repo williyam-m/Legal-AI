@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { ArrowUp, BookOpen, ListChecks, RotateCcw, Sparkles, Square, X } from 'lucide-react'
+import { ArrowUp, BookOpen, Gavel, ListChecks, RotateCcw, Sparkles, Square, X } from 'lucide-react'
 import { api, readNdjson } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { DictateButton, ListenButton } from './Voice'
@@ -22,7 +22,7 @@ const CLIENT_SUGGESTIONS = [
 ]
 const CASE_SUGGESTIONS = {
   lawyer: ['List the open tasks for this case', 'Summarise this case for me', 'What should I prepare for the next hearing?', 'List the documents we still need'],
-  client: ['Explain where my case stands', 'What happens at the next stage?', 'What do I need to do now?'],
+  client: ['Prepare me for the next hearing', 'Explain where my case stands', 'What happens at the next stage?', 'What do I need to do now?'],
 }
 
 /** Conversation with the assistant (streamed). Used by the floating bar and inline panels. */
@@ -88,16 +88,20 @@ export function AskThread({ messages, busy, suggestions, onPick, language, onNav
           ? <div key={i} className="ai-msg user">{m.text}</div>
           : (
             <div key={i} className="ai-msg bot">
-              {m.text ? (m.sources?.[0]?.kind === 'tasks'
+              {m.text ? (['tasks', 'hearings'].includes(m.sources?.[0]?.kind)
                 ? <div className="prewrap">{m.text}</div>
                 : <Markdown text={m.text} compact />)
                 : m.pending ? <div className="typing"><span /><span /><span /></div> : <span className="muted">Response stopped</span>}
               {!m.pending && m.text && (
                 <div className="row wrap mt-8 gap-4">
                   <ListenButton text={m.text} language={language} />
-                  {m.sources?.map((s) => s.kind === 'tasks' ? (
+                  {m.sources?.map((s) => s.kind === 'hearings' && s.case_id ? (
+                    <Link key="hearings" onClick={onNavigate} className="badge" to={base + '/cases/' + s.case_id + '?tab=hearings'}>
+                      <Gavel />{s.title}
+                    </Link>
+                  ) : s.kind === 'tasks' ? (
                     <Link key="tasks" onClick={onNavigate} className="badge"
-                      to={caseId ? base + '/cases/' + caseId + '?tab=tasks' : base + '/tasks?view=' + s.view}>
+                      to={s.case_id || caseId ? base + '/cases/' + (s.case_id || caseId) + '?tab=tasks' : base + '/tasks?view=' + s.view}>
                       <ListChecks />{s.title}
                     </Link>
                   ) : (

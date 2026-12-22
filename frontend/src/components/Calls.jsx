@@ -752,7 +752,12 @@ function LiveAssistantCall({ call, elapsed, onEnd, onFallback }) {
     const mine = (words, pending = false) => setCaption({ who: 'me', text: words, pending })
     const onEvent = (type, data) => {
       switch (type) {
-        case 'open': setMode('listening'); break
+        case 'open':
+          gen = 0
+          utt = 0
+          spoken = []
+          setMode('listening')
+          break
         case 'mic-unavailable':
           setTyping(true)
           toast("Microphone isn't available - you can type instead.", { error: true })
@@ -827,7 +832,11 @@ function LiveAssistantCall({ call, elapsed, onEnd, onFallback }) {
   }, [call.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const toggleMute = () => { const next = !muted; setMuted(next); session.current?.setMuted(next) }
-  const toggleTyping = () => setTyping((t) => !t)
+  const toggleTyping = () => {
+    session.current?.setTyping(!typing)
+    if (!typing && mode === 'hearing') setMode('listening')
+    setTyping(!typing)
+  }
   const submit = (e) => {
     e.preventDefault()
     const words = text.trim()
@@ -855,17 +864,17 @@ function LiveAssistantCall({ call, elapsed, onEnd, onFallback }) {
       {notice ? <div className="call-caption status" aria-live="polite"><span className="call-caption-text">{notice}</span></div> : <CallCaption caption={caption} />}
       {typing && mode !== 'ended' && (
         <form className="row" style={{ width: 'min(560px, 100%)' }} onSubmit={submit}>
-          <input className="input" value={text} onChange={(e) => setText(e.target.value)} placeholder="Type what you want to say" autoFocus
+          <input className="input" value={text} onChange={(e) => setText(e.target.value)} aria-label="Type what you want to say" placeholder="Microphone paused · Type here" autoFocus
             style={{ background: 'transparent', color: 'inherit', borderColor: 'currentColor' }} />
           <button className="call-btn" style={{ width: 40, height: 40 }} aria-label="Send"><Send size={18} /></button>
         </form>
       )}
       <div className="call-actions">
-        <div><button className={`call-btn ${muted ? 'on' : ''}`} onClick={toggleMute} aria-label={muted ? 'Unmute' : 'Mute'}>{muted ? <MicOff /> : <Mic />}</button><div className="call-label">{muted ? 'Unmute' : 'Mute'}</div></div>
+        {!typing && <div><button className={`call-btn ${muted ? 'on' : ''}`} onClick={toggleMute} aria-label={muted ? 'Unmute' : 'Mute'}>{muted ? <MicOff /> : <Mic />}</button><div className="call-label">{muted ? 'Unmute' : 'Mute'}</div></div>}
         {mode === 'speaking' && (
           <div><button className="call-btn" onClick={() => session.current?.interrupt()} aria-label="Stop speaking"><Square /></button><div className="call-label">Stop</div></div>
         )}
-        <div><button className="call-btn" onClick={toggleTyping} aria-label={typing ? 'Hide keyboard' : 'Type instead'}><Keyboard /></button><div className="call-label">Type</div></div>
+        {(!typing || session.current?.hasMic) && <div><button className="call-btn" onClick={toggleTyping} aria-label={typing ? 'Return to voice' : 'Type instead'}>{typing ? <Mic /> : <Keyboard />}</button><div className="call-label">{typing ? 'Voice' : 'Type'}</div></div>}
         <div><button className="call-btn solid" onClick={() => { session.current?.close(); onEnd() }} aria-label="End call"><PhoneOff /></button><div className="call-label">End</div></div>
       </div>
     </div>

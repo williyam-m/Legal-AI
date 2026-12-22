@@ -201,6 +201,7 @@ export class LiveVoiceSession {
     this.closed = false
     this.ended = false
     this.muted = false
+    this.typing = false
     this.retries = 0
     this.authRetried = false
     // capture
@@ -275,6 +276,8 @@ export class LiveVoiceSession {
   handle(msg) {
     switch (msg.type) {
       case 'ready':
+        // A new server connection numbers replies from one again.
+        this.gen = 0
         this.ready = true
         this.send({ type: 'start' })
         this.onEvent('open', msg)
@@ -302,19 +305,34 @@ export class LiveVoiceSession {
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
     })
+    if (this.closed) { this.releaseMic(); return }
+    this.syncMic()
     this.capture = await capturePcm(this.stream, (pcm, rms) => this.onFrame(pcm, rms))
   }
 
   onFrame(pcm, rms) {
-    this.onLevel(this.muted ? 0 : Math.min(1, rms * 9))
-    if (this.muted || !this.ready || this.ended) return
+    if (this.muted || this.typing || this.closed) return
+    this.onLevel(Math.min(1, rms * 9))
+    if (!this.ready || this.ended) return
     if (this.ws && this.ws.readyState === WebSocket.OPEN && this.ws.bufferedAmount < 256 * 1024) this.ws.send(pcm)
   }
 
   setMuted(on) {
     this.muted = on
-    this.stream?.getAudioTracks().forEach((t) => { t.enabled = !on })
+    this.syncMic()
     if (on) this.send({ type: 'flush' }) // finish whatever was being said
+  }
+
+  setTyping(on) {
+    this.typing = on
+    this.syncMic()
+    if (on) this.send({ type: 'discard' })
+  }
+
+  syncMic() {
+    const enabled = !this.muted && !this.typing
+    this.stream?.getAudioTracks().forEach(t => { t.enabled = enabled })
+    if (!enabled) this.onLevel(0)
   }
 
   /* ------------------------------------------------------------ talking */

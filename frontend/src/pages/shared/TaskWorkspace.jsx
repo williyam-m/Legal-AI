@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   CalendarClock, CalendarDays, CalendarOff, CheckCircle2, ChevronLeft, ChevronRight,
-  CircleAlert, Clock, Flag, Gavel, ListChecks, Plus, RefreshCw, Search, X,
+  CircleAlert, Clock, FileCheck2, Flag, Gavel, ListChecks, Plus, RefreshCw, Search, X,
 } from 'lucide-react'
 import { TaskList, TaskModal } from '../../components/TaskTools'
 import { Empty, ErrorState, PageLoader } from '../../components/ui'
@@ -50,6 +50,8 @@ function HearingList({ data, isLawyer, onAdd, onReview, base }) {
             <div className="prep-signals">
               {h.overlap && <span className="task-alert"><CalendarClock size={14} />Lead lawyer has a calendar overlap</span>}
               <span>{isLawyer ? (h.client_must_attend ? 'Client must attend' : 'Client attendance optional') : (h.client_must_attend ? 'You must attend' : 'Attendance optional')}</span>
+              {h.linked > 0 && <span>{h.linked} linked to this hearing</span>}
+              {h.review > 0 && <span>{h.review} awaiting practice review</span>}
               {h.overdue > 0 && <span className="task-alert">{h.overdue} overdue</span>}
               {h.documents > 0 && <span>{plural(h.documents, 'document request')}</span>}
               {h.due_after > 0 && <span>{h.due_after} due at or after hearing</span>}
@@ -71,21 +73,22 @@ export default function TaskWorkspace() {
   const base = isLawyer ? '/lawyer' : '/client'
   const [params, setParams] = useSearchParams()
   const prep = params.get('view') === 'hearings'
-  const [view, label] = VIEWS.find(([v]) => v === params.get('view')) || VIEWS[0]
+  const [view, label] = params.get('view') === 'review' ? ['review', 'File review'] : VIEWS.find(([v]) => v === params.get('view')) || VIEWS[0]
   const [q, setQ] = useState('')
   const [assignee, setAssignee] = useState(isLawyer && ['mine', 'lawyer'].includes(params.get('assignee')) ? params.get('assignee') : '')
   const [high, setHigh] = useState(false)
-  const [matter, setMatter] = useState(null)
+  const [hearingId, setHearingId] = useState(null)
   const [page, setPage] = useState(1)
   const [adding, setAdding] = useState(null)
   const term = useDebounced(q.trim())
   const { data, error, loading, reload } = useApi(
     prep ? '/tasks/hearings' : '/tasks/search',
-    prep ? { query: { page } } : { body: { q: term, view, high_only: high, assignee: assignee || null, case_id: matter?.case_id, page } },
+    prep ? { query: { page } } : { body: { q: term, view, high_only: high, assignee: assignee || null, hearing_id: hearingId, page } },
   )
   const ready = data && (prep ? !data.counts : data.counts)
-  const filtered = q.trim() || high || assignee || matter
-  const reset = () => { setQ(''); setHigh(false); setAssignee(''); setMatter(null); setPage(1) }
+  const matter = hearingId && data?.hearing?.id === hearingId && data.hearing.status === 'scheduled' ? data.hearing : null
+  const filtered = q.trim() || high || assignee || hearingId
+  const reset = () => { setQ(''); setHigh(false); setAssignee(''); setHearingId(null); setPage(1) }
   const changeView = (next) => {
     setPage(1)
     setParams(next === 'open' ? {} : { view: next })
@@ -105,7 +108,8 @@ export default function TaskWorkspace() {
         </div>
         <div className="row">
           <button className="btn btn-icon" aria-label="Refresh list" title="Refresh list" onClick={() => reload()}><RefreshCw /></button>
-          {isLawyer && <button className="btn btn-primary" onClick={() => setAdding(matter || {})}><Plus />Add task</button>}
+          {isLawyer && <button className="btn btn-primary" disabled={!prep && !!hearingId && !matter}
+            onClick={() => setAdding(prep ? {} : matter || {})}><Plus />Add task</button>}
         </div>
       </div>
       <div className="task-mode">
@@ -128,19 +132,26 @@ export default function TaskWorkspace() {
           {isLawyer && <select aria-label="Assigned to" className="select" value={assignee} onChange={(e) => { setAssignee(e.target.value); setPage(1) }}>
             <option value="">Everyone</option><option value="mine">Assigned to me</option><option value="lawyer">Practice</option><option value="client">Clients</option>
           </select>}
+          {(view === 'review' || data?.review_total > 0) && <button className={`btn${view === 'review' ? ' btn-primary' : ''}`} aria-pressed={view === 'review'}
+            onClick={() => changeView(view === 'review' ? 'open' : 'review')}><FileCheck2 />{isLawyer ? 'Review files' : 'In review'} · {data?.review_total ?? 0}</button>}
           <button className={`btn${high ? ' btn-primary' : ''}`} aria-pressed={high} onClick={() => { setHigh(!high); setPage(1) }}><Flag />High priority</button>
           {filtered && <button className="btn btn-ghost btn-sm" onClick={reset}>Clear filters</button>}
         </div>
-        {matter && <button className="btn btn-sm btn-wrap mb-16" onClick={() => { setMatter(null); setPage(1) }}>{matter.title}<X /></button>}
+        {matter && <button className="btn btn-sm btn-wrap mb-16" onClick={() => { setHearingId(null); setPage(1) }}>{matter.title} · {fmtDate(matter.starts_at)}, {fmtTime(matter.starts_at)} IST<X /></button>}
       </>}
-      {error ? <ErrorState error={error} onRetry={reload} /> : !ready ? <PageLoader /> : (
+      {error ? <ErrorState error={error} onRetry={reload} /> : !ready ? <PageLoader /> : !prep && hearingId && !matter ? (
+        <Empty icon={Gavel} title="This hearing is no longer scheduled"
+          action={<button className="btn" onClick={() => { reset(); changeView('hearings') }}>Review upcoming hearings</button>}>
+          Check the current listing and its preparation tasks.
+        </Empty>
+      ) : (
         <section className="card" aria-busy={loading} inert={loading}>
           <div className="card-head wrap">
             <h3 aria-live="polite">{prep ? 'Next 14 days' : label} <span className="muted small">· {data.total}</span></h3>
-            <span className="small muted">{loading ? 'Updating…' : prep ? 'Open work is counted per case' : view === 'upcoming' ? 'Seven days starting tomorrow · IST' : view === 'done' ? 'Most recent first' : 'Earliest deadline first · IST'}</span>
+            <span className="small muted">{loading ? 'Updating…' : prep ? 'Linked tasks and whole-case work' : view === 'upcoming' ? 'Seven days starting tomorrow · IST' : view === 'done' ? 'Most recent first' : 'Earliest deadline first · IST'}</span>
           </div>
           {prep ? <HearingList data={data} isLawyer={isLawyer} base={base} onAdd={setAdding}
-            onReview={(h) => { reset(); setMatter(h); changeView('open') }} />
+            onReview={(h) => { reset(); setHearingId(h.id); changeView('open') }} />
             : !data.total ? <Empty icon={CheckCircle2} title={filtered ? 'No matching tasks' : view === 'open' ? 'No open tasks' : `No tasks · ${label.toLowerCase()}`}
                 action={filtered ? <button className="btn btn-sm" onClick={reset}>Clear filters</button> : null}>
                 {filtered ? 'Try a different search or remove a filter.' : isLawyer ? 'Add a task or review upcoming hearings.' : 'Your lawyer will add requests here.'}

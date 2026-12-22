@@ -254,7 +254,7 @@ async def upload(
             reviewer = case.lead_lawyer_id if case else task.created_by
             if reviewer:
                 await notify(db, reviewer, kind="task.updated", title=f"Review upload: {task.title}",
-                             link="/lawyer/tasks", tenant_id=task.tenant_id)
+                             link="/lawyer/tasks?view=review", tenant_id=task.tenant_id)
             publish_after_commit(db, {reviewer, task.created_by, task.client_id}, "task.updated", {"id": str(task.id)})
         elif task.status == "open" and task.assignee == "client" and not principal.is_lawyer:
             from app.modules.cases.schemas import TaskUpdate

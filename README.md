@@ -4,7 +4,7 @@
 
 Legal AI connects people with the right advocate in their district and keeps both sides in step from the first consultation to the final order. Clients always know where their case stands. Lawyers run their whole practice from one workspace, with a personal AI assistant that answers clients, books meetings and sends reminders while they are in court.
 
-- [Public site](https://legalai-in.vercel.app/) · [Full local workspace](#quick-start-run-it-locally) · [Product review and release priorities](docs/product-review.md)
+- [Public site](https://legalai-in.vercel.app/) · [Full local workspace](#quick-start-run-it-locally) · [Documentation](docs/README.md)
 - **Product Demo:** https://youtu.be/c4YbWMqTW9o
 
 ---
@@ -46,6 +46,8 @@ Legal AI fixes both sides:
 
 ## Features
 
+See the hearing workflow in the full workspace. [Review preparation deadlines on desktop](docs/images/deadline-review.png) or [view a client's linked tasks on mobile](docs/images/client-hearings.png). Both screenshots use synthetic data.
+
 ### For clients
 
 - **Find a lawyer near you**: browse advocates in any Indian state, union territory and district. Filter by area of law, language, experience and fee, and sort by best match, rating, experience or lowest fee. If your district has no match, the search widens to your state and then to all of India.
@@ -56,14 +58,15 @@ Legal AI fixes both sides:
 - **Book meetings**: pick a free slot for a phone call, video call or office visit; it lands in both calendars.
 - **Track your case**: see the current stage of your matter on the real Indian court process (for example FIR → bail → chargesheet → trial, or a Section 138 cheque-bounce complaint), what it means, and what comes next.
 - Open **To do** to see requests across your cases, filter by deadline, upload a requested document or reopen a completed task. **Hearing prep** shows attendance and pending requests for the next 14 days.
-- **Reminders that reach you**: a message or a short automated call before each hearing and appointment, with what to carry.
+- Receive a message or a short automated call before a hearing or appointment when reminders are enabled. Hearing reminders reflect the attendance instructions your lawyer recorded.
 - **Documents that read themselves**: upload an FIR, notice or court order (PDF, photo or scan) and key dates, case numbers, sections and amounts are picked out for you.
 - **Know your rights**: practical guides on bail, arrest rights, divorce, tenancy, consumer complaints, cyber fraud and more, updated for the new BNS, BNSS and BSA, with old-to-new section mapping.
 
 ### For lawyers
 
 - Open **Tasks** to search practice work and client requests, review overdue items and send a request directly from a hearing. **Hearing prep** flags calendar overlaps, outstanding documents and tasks due at or after the hearing. Times use IST.
-- Check an extracted hearing date against the linked source file and enter a time before saving. Rescheduling a hearing leaves task deadlines for you to review.
+- Check an extracted hearing date against the source file and enter a time in IST. Link preparation to a particular hearing or keep it on the whole case. When a hearing moves, review the original and proposed dates side by side. Only the deadlines you select will change.
+- Open **Tasks → Review files** to accept a requested file or explain what needs correcting. While it waits for review, the client sees the submission as received and reminders pause.
 - **Practice dashboard**: today's agenda, the next seven days, open tasks, active cases and one-tap availability (Available / In court / Away).
 - **Consultation inbox**: new enquiries from the directory in one place. Accept with a welcome message, decline with a reason, or add clients yourself with a secure invitation link.
 - **Clients and cases**: open a case from a catalogue of Indian case types (bail, criminal trial, Section 138, mutual-consent divorce, MACT claim, consumer complaint, writ, partition suit, and more). Each type comes with its court type and step-by-step process track.
@@ -170,11 +173,10 @@ Press **⌘ J** (Mac) or **Ctrl J** (Windows/Linux), or click **Ask Legal AI** i
 
 ## Documentation
 
-Full technical documentation is in [`docs/`](docs/README.md):
+The [technical documentation](docs/README.md) covers local setup, deployment and application workflows.
 
 | Document | Contents |
 |---|---|
-| [Product review](docs/product-review.md) | Competitors, design decisions, local measurements and launch gates |
 | [Architecture](docs/architecture.md) | System design, tech stack, runtime components, folder structure, security model |
 | [API](docs/api.md) | REST and WebSocket reference |
 | [Database](docs/database.md) | Schema, relationships and indexes |
@@ -227,6 +229,8 @@ cd e2e && npm ci && npx playwright install chromium
 npm run early-access
 BASE=http://localhost:5180 npm run session
 BASE=http://localhost:5180 CHECK_EXTRACTION=1 npm run tasks
+BASE=http://localhost:5180 npm run practice
+BASE=http://localhost:5180 npm run hearings
 BASE=http://localhost:5180 npm run overflow
 BASE=http://localhost:5180 npm run pages                # every page as guest, lawyer and client (desktop + mobile)
 BASE=http://localhost:5180 npm run live                 # two browsers: live chat, voice call, video call with screen sharing + transcript, assistant call

@@ -29,6 +29,7 @@ from app.core.text import clip, detect_script_language, display_name, first_name
 from app.core.timeutil import IST, fmt_time, now_ist, now_utc, to_ist
 from app.modules.assistant import when as when_mod
 from app.modules.assistant.config import AssistantConfig
+from app.modules.assistant.planner import attendance_text
 from app.modules.assistant.service import log_action
 from app.modules.auth.models import User
 from app.modules.calendar import service as calendar
@@ -546,7 +547,7 @@ async def _next_hearings(db: AsyncSession, cases: list[Case]) -> list[tuple[Case
     rows = (await db.scalars(
         select(Hearing).where(
             Hearing.case_id.in_(list(by_id)), Hearing.status == "scheduled",
-            Hearing.starts_at >= now_utc() - timedelta(hours=1),
+            Hearing.starts_at >= now_utc(),
         ).order_by(Hearing.starts_at)
     )).all()
     out, seen = [], set()
@@ -567,10 +568,7 @@ def _hearing_sentence(ctx: Ctx, case: Case, h: Hearing, *, many: bool) -> str:
     if not many:
         if h.purpose and h.purpose.lower() != "hearing":
             s += f" It's listed for {h.purpose.lower()}."
-        if h.client_must_attend:
-            s += f" Please be there by {fmt_time(h.starts_at - timedelta(minutes=30))} with a photo ID."
-        else:
-            s += f" You don't need to attend. {ctx.lawyer_name} will appear for you."
+        s += " " + attendance_text(h)
     return s
 
 
@@ -608,6 +606,7 @@ async def case_info(state: AgentState, config: RunnableConfig) -> AgentState:
             select(CaseTask).where(
                 CaseTask.tenant_id == ctx.tenant_id, CaseTask.client_id == ctx.client.id,
                 CaseTask.assignee == "client", CaseTask.status == "open", CaseTask.kind == "document",
+                ~CaseTask.awaiting_review,
             ).order_by(CaseTask.due_at.asc().nulls_last())
         )).all()
         if not tasks:

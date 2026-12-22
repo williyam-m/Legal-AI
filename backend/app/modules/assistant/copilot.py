@@ -10,7 +10,7 @@ from collections.abc import AsyncIterator
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import case as sql_case, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai import llm
@@ -71,8 +71,11 @@ async def _agenda(db: AsyncSession, principal: Any) -> str:
 async def _case_context(db: AsyncSession, principal: Any, case: Case, question: str) -> str:
     lawyer_view = principal.is_lawyer
     parts = [memory.case_overview_text(case)]
+    ahead = (Hearing.status == "scheduled") & (Hearing.starts_at >= now_utc())
     hearings = (await db.scalars(
-        select(Hearing).where(Hearing.case_id == case.id).order_by(Hearing.starts_at.desc()).limit(5)
+        select(Hearing).where(Hearing.case_id == case.id).order_by(
+            sql_case((ahead, Hearing.starts_at)).asc().nulls_last(), Hearing.starts_at.desc()
+        ).limit(5)
     )).all()
     if hearings:
         parts.append("Hearings:\n" + "\n".join(
@@ -80,7 +83,7 @@ async def _case_context(db: AsyncSession, principal: Any, case: Case, question: 
             for h in hearings))
     tasks = await search_tasks(db, principal, TaskSearch(case_id=case.id, limit=12))
     parts.append(f"Open tasks ({tasks['total']} total, up to 12 shown):\n" + "\n".join(
-        f"- {t['title']} ({t['assignee']})" + (f" due {fmt_datetime(t['due_at'])} IST" if t["due_at"] else "")
+        f"- {t['title']} ({t['assignee']}) · {_task_timing(t)}"
         for t in tasks["items"]
     ))
     items = await memory.search(
@@ -115,6 +118,79 @@ _TASK_QUESTIONS = {
 }
 
 
+def _task_timing(item: dict) -> str:
+    if item["awaiting_review"]:
+        return "File submitted · awaiting practice review"
+    if item["due_at"] is None:
+        return "No due date"
+    return ("Overdue · " if item["overdue"] else "Due ") + fmt_datetime(item["due_at"]) + " IST"
+
+
+_HEARING_QUESTIONS = {
+    "what should i carry and expect at my next hearing",
+    "prepare me for the next hearing", "what should i prepare for the next hearing",
+    "when is my next hearing", "when is the next hearing", "what is my next hearing",
+}
+
+
+async def _hearing_answer(db: AsyncSession, principal: Any, case: Case | None):
+    now = now_utc()
+    query = select(Hearing, Case).join(Case, Hearing.case_id == Case.id).where(
+        Hearing.tenant_id == Case.tenant_id, Hearing.status == "scheduled", Hearing.starts_at >= now,
+    )
+    if case:
+        query = query.where(Case.id == case.id, Case.tenant_id == case.tenant_id)
+    elif principal.is_client:
+        query = query.where(Case.client_id == principal.id)
+    else:
+        query = query.where(Case.tenant_id == principal.tenant_id)
+        if not principal.is_staff:
+            query = query.where(Case.lead_lawyer_id == principal.id)
+    result = (await db.execute(query.order_by(Hearing.starts_at, Hearing.id).limit(1))).first()
+    hearing = None
+    if result:
+        hearing, case = result
+    if case is None:
+        scope = "your cases" if principal.is_client else "your practice" if principal.is_staff else "cases you lead"
+
+        async def empty() -> AsyncIterator[str]:
+            yield f"No future hearing is scheduled in {scope} as of {fmt_datetime(now)} IST."
+
+        return [{"kind": "tasks", "title": "Hearing prep", "view": "hearings"}], empty()
+    sources = [{"kind": "hearings", "title": "Case hearings", "case_id": str(case.id)}]
+    lines = [f"{case.title} · As of {fmt_datetime(now)} IST"]
+    if not hearing:
+        lines.append("No future hearing is scheduled in this case file.")
+    else:
+        where = [hearing.court_name or case.court_name, f"Hall {hearing.court_hall}" if hearing.court_hall else None]
+        lines.append(" · ".join(filter(None, [fmt_datetime(hearing.starts_at) + " IST", hearing.purpose, *where])))
+        person = "Client" if principal.is_lawyer else "Your"
+        lines.append(f"{person} attendance is " + ("required." if hearing.client_must_attend else "optional."))
+    work = await search_tasks(db, principal, TaskSearch(
+        case_id=case.id, hearing_id=hearing.id if hearing else None, limit=10,
+    ))
+    if work["total"]:
+        sources.append({"kind": "tasks", "title": "Case tasks", "view": "open", "case_id": str(case.id)})
+        lines.append(f"Open work · {work['total']} " + ("for this hearing or the whole case" if hearing else "on this case"))
+        for item in work["items"]:
+            label = "Hearing" if item["hearing_id"] else "Case"
+            if principal.is_lawyer:
+                label += " · " + ("Client" if item["assignee"] == "client" else "Practice")
+            flag = ""
+            if hearing and not item["awaiting_review"] and item["due_at"] and item["due_at"] >= hearing.starts_at:
+                flag = " · Due at or after the hearing"
+            lines.append(f"- {item['title']} · {label} · {_task_timing(item)}{flag}")
+        if work["total"] > len(work["items"]):
+            lines.append("Showing the first 10. Open case tasks for the full list.")
+    else:
+        lines.append("No open tasks recorded for you here.")
+
+    async def stream() -> AsyncIterator[str]:
+        yield "\n".join(lines)
+
+    return sources, stream()
+
+
 async def _task_answer(db: AsyncSession, principal: Any, case: Case | None, view: str):
     result = await search_tasks(db, principal, TaskSearch(
         view=view, case_id=case.id if case else None, limit=10,
@@ -124,7 +200,7 @@ async def _task_answer(db: AsyncSession, principal: Any, case: Case | None, view
     scope = f" for {case.title}" if case else ""
     lines = [f"{total} task{'s' if total != 1 else ''} {label}{scope} as of {fmt_datetime(result['as_of'])} IST."]
     for item in result["items"]:
-        due = f"{fmt_datetime(item['due_at'])} IST" if item["due_at"] else "No due date"
+        due = _task_timing(item)
         owner = ("Client" if item["assignee"] == "client" else "Practice") if principal.is_lawyer else ""
         fields = [item["title"], owner, None if case else item["case_title"], due]
         lines.append("- " + " · ".join(s for s in fields if s))
@@ -151,6 +227,8 @@ async def ask(
     if case_id and case is None:
         raise not_found("Case")
     prompt = " ".join(question.casefold().split()).rstrip("?.!")
+    if prompt in _HEARING_QUESTIONS:
+        return await _hearing_answer(db, principal, case)
     view = _TASK_QUESTIONS.get(prompt)
     if view and (case or not prompt.endswith("this case")):
         return await _task_answer(db, principal, case, view)

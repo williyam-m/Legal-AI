@@ -399,14 +399,14 @@ async def _brief_material(db: AsyncSession, case: Case) -> tuple[str, str, dict[
     """Returns (material for the lawyer's brief, client-visible material, structured facts)."""
     now = now_utc()
     header = case_overview_text(case)
-    hearings = (await db.scalars(
-        select(Hearing).where(Hearing.case_id == case.id).order_by(Hearing.starts_at.desc()).limit(8)
-    )).all()
-    upcoming = sorted([h for h in hearings if h.status == "scheduled" and h.starts_at >= now - timedelta(hours=2)],
-                      key=lambda h: h.starts_at)
-    past = [h for h in hearings if h not in upcoming][:3]
+    upcoming = (await db.scalars(select(Hearing).where(
+        Hearing.case_id == case.id, Hearing.status == "scheduled", Hearing.starts_at >= now,
+    ).order_by(Hearing.starts_at, Hearing.id).limit(2))).all()
+    past = (await db.scalars(select(Hearing).where(
+        Hearing.case_id == case.id, Hearing.starts_at < now,
+    ).order_by(Hearing.starts_at.desc(), Hearing.id).limit(3))).all()
     tasks = (await db.scalars(
-        select(CaseTask).where(CaseTask.case_id == case.id, CaseTask.status == "open")
+        select(CaseTask).where(CaseTask.case_id == case.id, CaseTask.status == "open", ~CaseTask.awaiting_review)
         .order_by(CaseTask.due_at.asc().nulls_last()).limit(10)
     )).all()
     events = (await db.scalars(
@@ -602,12 +602,12 @@ async def brief_payload(db: AsyncSession, case: Case, *, for_lawyer: bool) -> di
     # Apply visibility before limiting. Internal tasks must never crowd out a client's next steps.
     next_hearing = await db.scalar(
         select(Hearing).where(Hearing.case_id == case.id, Hearing.status == "scheduled",
-                              Hearing.starts_at >= now_utc() - timedelta(hours=2))
+                              Hearing.starts_at >= now_utc())
         .order_by(Hearing.starts_at, Hearing.id).limit(1)
     )
     client_tasks = (await db.scalars(
         select(CaseTask).where(CaseTask.case_id == case.id, CaseTask.client_id == case.client_id,
-                               CaseTask.status == "open", CaseTask.assignee == "client")
+                               CaseTask.status == "open", CaseTask.assignee == "client", ~CaseTask.awaiting_review)
         .order_by(CaseTask.due_at.asc().nulls_last(), CaseTask.id).limit(4)
     )).all()
     return {

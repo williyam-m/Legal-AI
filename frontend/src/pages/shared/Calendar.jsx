@@ -28,7 +28,7 @@ function EventModal({ ev, onClose, onChanged, isLawyer }) {
   return (
     <Modal title={ev.title} onClose={onClose} footer={(
       <>
-        {casePath && <Link to={casePath} className="btn">Open case</Link>}
+        {casePath && <Link to={ev.hearing_id ? casePath + '?tab=hearings' : casePath} className="btn">Open case</Link>}
         {ev.cancellable && ev.status !== 'cancelled' && <button className="btn btn-danger" disabled={busy} onClick={cancel}>Cancel {ev.kind === 'appointment' ? 'appointment' : 'event'}</button>}
         <button className="btn btn-primary" onClick={onClose}>Done</button>
       </>
@@ -45,7 +45,9 @@ function EventModal({ ev, onClose, onChanged, isLawyer }) {
         {ev.case_title && <><dt>Case</dt><dd>{ev.case_title}</dd></>}
         {ev.description && <><dt>Details</dt><dd className="prewrap">{ev.description}</dd></>}
       </dl>
-      {ev.kind === 'hearing' && !isLawyer && <div className="notice"><Gavel />Reach the court 30 minutes early and carry a photo ID.</div>}
+      {ev.kind === 'hearing' && !isLawyer && ev.status === 'confirmed' && ev.client_must_attend != null && (
+        <div className="notice"><Gavel />{ev.client_must_attend ? 'Your lawyer has asked you to attend.' : 'Your lawyer has marked attendance as optional.'}</div>
+      )}
     </Modal>
   )
 }

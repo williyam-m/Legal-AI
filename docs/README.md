@@ -2,7 +2,6 @@
 
 | Document | Contents |
 |---|---|
-| [product-review.md](product-review.md) | Product positioning, competitive research, performance samples and priorities |
 | [architecture.md](architecture.md) | System design, tech stack, runtime components, folder structure, security model |
 | [api.md](api.md) | REST + WebSocket API reference |
 | [database.md](database.md) | Database schema, tables, relationships, indexes |

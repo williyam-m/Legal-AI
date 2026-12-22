@@ -33,7 +33,8 @@ export function ClientHome() {
         <div className="card card-pad mb-16" style={{ background: 'var(--invert-bg)', color: 'var(--invert-fg)', borderColor: 'var(--invert-bg)' }}>
           <div className="row between wrap gap-12">
             <div className="row gap-16"><Gavel size={28} />
-              <div><div className="tiny" style={{ opacity: 0.7 }}>Your next hearing · {relativeDay(next.starts_at)}</div><b style={{ fontSize: 18 }}>{fmtDateTime(next.starts_at)}</b>
+              <div><div className="tiny" style={{ opacity: 0.7 }}>Your next hearing · {relativeDay(next.starts_at)}</div><b style={{ fontSize: 18 }}>{fmtDateTime(next.starts_at)} IST</b>
+                {next.client_must_attend != null && <div className="small">{next.client_must_attend ? 'You must attend' : 'Attendance optional'}</div>}
                 <div className="small" style={{ opacity: 0.8 }}>{[next.case_title, next.location].filter(Boolean).join(' · ')}</div></div></div>
             <div className="row">
               <button className="btn" style={{ background: 'transparent', color: 'inherit', borderColor: 'currentColor' }} onClick={() => askLegalAI('What should I carry and expect at my next hearing?')}>What to expect</button>

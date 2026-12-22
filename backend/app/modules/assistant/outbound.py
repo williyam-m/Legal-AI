@@ -127,15 +127,16 @@ async def run(db: AsyncSession, outreach_id: uuid.UUID, *, force: bool = False) 
     if busy is not None:
         await _retry_or_fallback(db, o, cfg, text, "client on another call")
         return o
-    call = await calls.start_outbound(db, o, text, cfg)
+    call = await calls.start_outbound(db, o, cfg)
     o.status, o.call_id = "in_progress", call.id
     publish_after_commit(db, [o.lawyer_id], "outreach.updated", {"id": str(o.id), "status": o.status})
     return o
 
 
 async def call_finished(db: AsyncSession, call: Call) -> None:
-    o = await db.get(Outreach, call.outreach_id)
-    if o is None or o.status != "in_progress":
+    # A reschedule may have retired this attempt or reused its deduplication key.
+    o = await db.get(Outreach, call.outreach_id, with_for_update=True, populate_existing=True)
+    if o is None or o.status != "in_progress" or o.call_id != call.id:
         return
     cfg = await config_for(db, o.lawyer_id)
     if call.status == "ended" and call.answered_at:
@@ -146,7 +147,11 @@ async def call_finished(db: AsyncSession, call: Call) -> None:
             o.result["needs_attention"] = True
     else:
         why = "declined" if call.status == "declined" else "no answer"
-        await _retry_or_fallback(db, o, cfg, o.message, why)
+        text = await compose_message(db, o)
+        if text and (o.created_by != "system" or (cfg.enabled and cfg.outbound.enabled)):
+            await _retry_or_fallback(db, o, cfg, text, why)
+        else:
+            o.status, o.completed_at = "skipped", now_utc()
     publish_after_commit(db, [o.lawyer_id], "outreach.updated", {"id": str(o.id), "status": o.status})
 
 
@@ -161,6 +166,7 @@ async def sweep(db: AsyncSession, limit: int = 100) -> int:
     # Calls stuck "in progress" (e.g. worker restart) are released after 15 minutes.
     stuck = (await db.scalars(
         select(Outreach).where(Outreach.status == "in_progress", Outreach.last_attempt_at < now_utc() - timedelta(minutes=15))
+        .with_for_update(skip_locked=True).limit(limit)
     )).all()
     for o in stuck:
         o.status, o.scheduled_for = "scheduled", now_utc()
@@ -215,7 +221,7 @@ async def create_custom(
 
 
 async def get_for_lawyer(db: AsyncSession, principal: Any, outreach_id: uuid.UUID) -> Outreach:
-    o = await db.get(Outreach, outreach_id)
+    o = await db.get(Outreach, outreach_id, with_for_update=True)
     if o is None or o.lawyer_id != principal.id:
         raise not_found("Reminder")
     return o

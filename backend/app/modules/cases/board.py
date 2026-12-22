@@ -78,7 +78,8 @@ async def board(body: Board, principal: LawyerUser, db: DB):
     work = {}
     if ids:
         summary = select(CaseTask.case_id, func.count(CaseTask.id),
-                         func.count(CaseTask.id).filter(CaseTask.due_at < now), func.min(CaseTask.due_at)).where(
+                         func.count(CaseTask.id).filter(~CaseTask.awaiting_review, CaseTask.due_at < now),
+                         func.min(CaseTask.due_at).filter(~CaseTask.awaiting_review)).where(
             CaseTask.case_id.in_(ids), CaseTask.tenant_id == tenant, CaseTask.status == "open").group_by(CaseTask.case_id)
         work = {cid: (count, overdue, due) for cid, count, overdue, due in await db.execute(summary)}
     items = []

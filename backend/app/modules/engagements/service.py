@@ -325,7 +325,7 @@ async def clients_overview(db: AsyncSession, principal: Any, q: str | None) -> l
         (await db.execute(
             select(CaseTask.client_id, func.count()).where(
                 CaseTask.tenant_id == principal.tenant_id, CaseTask.client_id.in_(ids),
-                CaseTask.assignee == "client", CaseTask.status == "open",
+                CaseTask.assignee == "client", CaseTask.status == "open", ~CaseTask.awaiting_review,
             ).group_by(CaseTask.client_id)
         )).all()
     )

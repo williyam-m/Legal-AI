@@ -13,7 +13,7 @@ Typed lines are accepted too, for noisy places or when speech isn't recognised.
 Protocol (JSON text frames unless noted)
   client -> server: {"type": "auth", "token"} (first frame), binary PCM16 frames, {"type": "start"} (greeting),
                     {"type": "text", "text"}, {"type": "flush"} (done speaking), {"type": "playback", "playing"},
-                    {"type": "interrupt"}, {"type": "ping"}
+                    {"type": "interrupt"}, {"type": "discard"} (switch to typing), {"type": "ping"}
   server -> client: ready, speech {on}, partial {text, utt}, final {text, utt, language}, status {state},
                     reply {text, gen, end_call}, audio {gen, seq, data (base64 WAV or null), text, last},
                     interrupt, ended, error {message}
@@ -222,6 +222,10 @@ class LiveCall:
             if said:
                 await self.stop_speaking()
                 self.turns.put_nowait(("text", said, self.utt))
+        elif kind == "discard":
+            # Drop unfinished speech and any partial result still being transcribed.
+            self.utt += 1
+            self.gate = SpeechGate()
         elif kind == "flush":
             audio = self.gate.force_end()
             await self.send({"type": "speech", "on": False})

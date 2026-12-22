@@ -1,0 +1,37 @@
+.hearing-entry + .hearing-entry, .hearing-entry .task-list { border-top: 1px solid var(--line); }
+.hearing-entry .task-list { background: var(--bg-soft); }
+.hearing-row { display: grid; grid-template-columns: 62px minmax(0,1fr) auto; align-items: center; gap: 16px; padding: 20px; }
+.hearing-date { display: grid; text-align: center; border-radius: 12px; padding: 7px; background: var(--bg-mute); font-size: 11px; }
+.hearing-date span:first-child { text-transform: uppercase; letter-spacing: .08em; font-weight: 600; }
+.hearing-date b { font-size: 23px; line-height: 1.2; letter-spacing: -.04em; }
+.hearing-date.next { background: var(--invert-bg); color: var(--invert-fg); }
+.hearing-details { display: grid; gap: 4px; overflow-wrap: anywhere; }
+.hearing-details b { font-size: 15px; font-weight: 600; }
+.hearing-actions { justify-content: flex-end; }
+.hearing-status { display: grid; gap: 6px; }
+.hearing-status .segmented button { flex: 1; height: 34px; }
+.hearing-fields { display: grid; grid-template-columns: 1.2fr 1fr; gap: 12px; }
+.hearing-fields input { min-width: 0; }
+.hearing-shift { display: grid; grid-template-columns: 1fr auto 1fr; gap: 16px; align-items: center; padding: 18px; background: var(--bg-mute); border-radius: 14px; }
+.hearing-shift div { display: grid; gap: 3px; }
+.hearing-shift span, .deadline-owner { font-size: 12px; color: var(--fg-2); }
+.hearing-shift svg { width: 18px; }
+.deadline-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+.deadline-list li { border: 1px solid var(--line); border-radius: 14px; padding: 14px; display: grid; gap: 10px; min-width: 0; }
+.deadline-list .changing { border-color: var(--fg); }
+.deadline-choice { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 12px; }
+.deadline-choice > div { display: grid; gap: 3px; overflow-wrap: anywhere; }
+.deadline-choice label { background: var(--bg-mute); padding: 10px; border-radius: 10px; color: var(--fg); min-height: 44px; }
+.deadline-choice input { flex: none; }
+@media (max-width: 960px) {
+  .hearing-row { grid-template-columns: 56px minmax(0, 1fr); gap: 12px; padding: 16px; }
+  .hearing-actions { grid-column: 1 / -1; justify-content: flex-start; gap: 6px; }
+  .hearing-actions:empty { display: none; }
+  .hearing-actions .btn { min-height: 36px; }
+}
+@media (max-width: 560px) {
+  .hearing-status .segmented { display: grid; grid-template-columns: 1fr 1fr; }
+  .hearing-shift, .deadline-choice { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .hearing-shift svg { transform: rotate(90deg); }
+  .hearing-fields { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+}

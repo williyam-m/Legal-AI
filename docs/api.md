@@ -54,16 +54,28 @@ Base path: `/api`. Interactive schema at `/api/docs` (disabled when `APP_ENV=pro
 | GET | `/cases/{id}/memory?q=` | any | Hybrid search of the case memory |
 | GET | `/hearings?start=&end=` | any | |
 | POST | `/cases/{id}/hearings` | lawyer | Plans reminders and a calendar event |
-| PATCH / DELETE | `/hearings/{id}` | lawyer | `status, outcome_notes, next_date, next_purpose` (adjournment creates the next hearing) |
+| PATCH / DELETE | `/hearings/{id}` | lawyer | Update date, venue, attendance, outcome and optional next listing. See [reviewing preparation](#reviewing-preparation). Deleting a hearing preserves the tasks. |
+| GET | `/cases/{id}/task-hearings` | lawyer | Scheduled listings for the case in time order. Returns `id, case_id, starts_at, purpose, revision`. |
 | GET | `/tasks?status=&assignee=` | any | Original array response |
-| POST | `/tasks/search` | any | Read-only. Body accepts `view`, `case_id`, `assignee`, `high_only`, `q` (up to 100 characters), `page` and `limit` (25 by default, up to 100). Returns `items, counts, total, page, limit, as_of`. |
+| POST | `/tasks/search` | any | Read-only. Body accepts `view`, `case_id`, `hearing_id`, `assignee` (lawyer, client or mine), `high_only`, `q` (up to 100 characters), `page` and `limit` (25 by default, up to 100). Returns `items, counts, review_total, total, page, limit, as_of`. |
 | POST | `/tasks/cases` | lawyer | Read-only. Optional `q` matches client name, case title, number or CNR. Returns up to 30 non-closed cases with next hearing times and a `has_more` flag. |
-| GET | `/tasks/hearings?page=1&limit=12` | any | Scheduled hearings in the next 14 days, up to 50 per page. Flags pending work, overdue items, document requests, undated tasks and tasks due at or after each hearing. Only practice users receive the lead lawyer overlap flag. |
+| GET | `/tasks/hearings?page=1&limit=12` | any | Scheduled hearings in the next 14 days, up to 50 per page. Counts `pending, linked, review, overdue, documents, undated, due_after`. Only practice users receive the lead lawyer overlap flag. |
 | POST | `/cases/{id}/tasks`, `/tasks` | lawyer | Client tasks plan document/deadline reminders |
 | PATCH / DELETE | `/tasks/{id}` | any / lawyer | Clients can set only `status` to `done` or `open` on their own assigned requests. Omit `due_at` to retain the deadline or send null as a practice user to clear it. DELETE cancels the task. |
+| GET | `/tasks/document-types` | lawyer | Supported types for a reviewed document request |
+| POST | `/tasks/{id}/review` | lawyer | Send `document_id` and `decision` (accept or return). Acceptance requires a ready file. Returning it requires a `reason`. |
 | POST | `/cases/{id}/notes` · DELETE `/notes/{id}` | lawyer | `visibility: internal\|client`, `source: typed\|voice` |
 
-Task views are `open` (default), `overdue`, `today` (now until midnight IST), `upcoming` (the next seven calendar days starting tomorrow), `undated` and `done`. Counts include all matching pages with the same visibility, search, case, assignee and priority filters. Cancelled work is excluded. Uploading to a task through `POST /documents` requires an open document request with matching practice, case and client. A client upload completes the request.
+Task views are `open` (default), `review`, `overdue`, `today` (now until midnight IST), `upcoming` (the next seven calendar days starting tomorrow), `undated` and `done`. Counts span all matching pages. Cancelled work is excluded. Selecting a hearing includes tasks linked to that appearance and unlinked work in the same case. The same scope applies to `pending` in hearing prep. Only `linked` counts exclusively linked tasks. The search response also includes the selected `hearing` with current time, status and revision, or null when unselected or unavailable.
+
+Uploading through `POST /documents` requires an open document request with matching practice, case and client when a task is supplied. A client upload completes an ordinary request. With `expected_type` set, the request stays open until practice review. Submitted requests are included in `review_total`, excluded from deadline buckets and missing document counts, and marked `awaiting_review`.
+
+### Reviewing preparation
+
+1. Read `GET /cases/{id}`. Tasks and hearings expose `revision`. Send `expected_revision` on edits to detect a stale record. When creating or editing a case task, practice users may send `hearing_id` and its `hearing_revision`. The hearing must be scheduled for that case. An explicit null link returns the task to the whole case.
+2. For a reschedule, send `starts_at` to `PATCH /hearings/{id}`. To record an outcome use `status` of `adjourned` or `completed` and optionally send a later `next_date` and `next_purpose`. Open linked tasks follow the new or existing scheduled listing at that time. Without a next listing, ending the hearing releases open tasks to the case.
+3. Omitting `task_review` preserves all deadlines. To change dates with the hearing, send `expected_revision` and a `task_review` array with exactly one `{id, revision}` per open linked task. Add `due_at` only for selected tasks. Omitted or null values here preserve dates. Use ISO 8601 timestamps with offsets. Up to 100 new deadlines may be submitted, each in the future and strictly before the target hearing. Submitted files awaiting review cannot move.
+4. A mismatched revision or changed set of open tasks returns HTTP 409 with code `stale_review`. Fetch the case again and review the changes. The hearing, task edits, calendar mirror, timeline and reminder records share a transaction. Realtime delivery and external calendar sync run separately.
 
 ## Calendar (`/calendar`)
 | Method | Path | Notes |

@@ -161,6 +161,12 @@ async def search_tasks(body: workspace.TaskSearch, principal: CurrentUser, db: D
     return await workspace.search_tasks(db, principal, body)
 
 
+@router.get("/cases/{case_id}/task-hearings")
+async def task_hearings(case_id: uuid.UUID, principal: LawyerUser, db: DB) -> list[dict]:
+    case = await service.get_case_for(db, principal, case_id)
+    return await workspace.scheduled_hearings(db, case)
+
+
 @router.get("/tasks/hearings")
 async def hearing_preparation(
     principal: CurrentUser, db: DB, page: int = Query(1, ge=1, le=100000), limit: int = Query(12, ge=1, le=50),

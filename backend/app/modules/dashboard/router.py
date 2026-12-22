@@ -28,12 +28,12 @@ async def dashboard(principal: CurrentUser, db: DB) -> dict:
     events = await calendar.list_events(db, principal, today.astimezone(IST), week_end)
     upcoming = [e for e in events if e["ends_at"] > now]
     tasks = await cases.list_tasks(db, principal, status="open",
-                                   assignee="lawyer" if principal.is_lawyer else "client", limit=8)
+                                   assignee="lawyer" if principal.is_lawyer else "client", limit=8, actionable=True)
     my_cases = await cases.list_cases(db, principal, status="active", limit=6)
     data = {
         "today": [e for e in upcoming if e["starts_at"] < today + timedelta(days=1)],
         "upcoming": upcoming[:8],
-        "next_hearing": next((e for e in upcoming if e["kind"] == "hearing"), None),
+        "next_hearing": next((e for e in upcoming if e["kind"] == "hearing" and e["starts_at"] >= now), None),
         "cases": my_cases,
         "unread_messages": await unread_total(db, principal.id),
     }
@@ -75,7 +75,7 @@ async def dashboard(principal: CurrentUser, db: DB) -> dict:
         pending = await db.scalar(select(func.count()).select_from(Engagement).where(
             Engagement.client_id == principal.id, Engagement.status == "requested"))
         open_tasks = await db.scalar(select(func.count()).select_from(CaseTask).where(
-            task_scope(principal), CaseTask.status == "open"))
+            task_scope(principal), CaseTask.status == "open", ~CaseTask.awaiting_review))
         active_cases = await db.scalar(select(func.count()).select_from(Case).where(
             Case.client_id == principal.id, Case.status != "closed"))
         data.update({

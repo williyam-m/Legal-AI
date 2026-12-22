@@ -3,8 +3,9 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import CheckConstraint, Date, ForeignKey, Index, String, UniqueConstraint, func
+from sqlalchemy import CheckConstraint, Date, ForeignKey, Index, String, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base, CreatedAt, UUIDPk
@@ -53,6 +54,8 @@ class Case(UUIDPk, CreatedAt, Base):
 class Hearing(UUIDPk, CreatedAt, Base):
     __tablename__ = "hearings"
     __table_args__ = (Index("ix_hearings_tenant_starts", "tenant_id", "starts_at"),)
+    revision: Mapped[int] = mapped_column(server_default="1")
+    __mapper_args__ = {"version_id_col": revision, "eager_defaults": True}
 
     tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
     case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"), index=True)
@@ -69,10 +72,13 @@ class Hearing(UUIDPk, CreatedAt, Base):
 
 class CaseTask(UUIDPk, CreatedAt, Base):
     __tablename__ = "case_tasks"
+    revision: Mapped[int] = mapped_column(server_default="1")
+    __mapper_args__ = {"version_id_col": revision, "eager_defaults": True}
     __table_args__ = (
         CheckConstraint("owner_id IS NULL OR assignee = 'lawyer'", name="task_owner"),
         CheckConstraint("expected_type IS NULL OR (assignee = 'client' AND kind = 'document')", name="task_review"),
         Index("ix_case_tasks_member", "tenant_id", "owner_id", "status"),
+        Index("ix_case_tasks_hearing", "hearing_id", "status", postgresql_where=text("hearing_id IS NOT NULL")),
         Index("ix_case_tasks_tenant_due", "tenant_id", "due_at"),
         Index("ix_case_tasks_client_status_due", "client_id", "assignee", "status", "due_at"),
         Index("ix_case_tasks_tenant_status_due", "tenant_id", "status", "due_at"),
@@ -80,6 +86,7 @@ class CaseTask(UUIDPk, CreatedAt, Base):
 
     tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
     case_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"), index=True)
+    hearing_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("hearings.id", ondelete="SET NULL"))
     client_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     title: Mapped[str] = mapped_column(String(200))
     description: Mapped[str] = mapped_column(EncryptedText, default="")
@@ -94,6 +101,15 @@ class CaseTask(UUIDPk, CreatedAt, Base):
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_by_assistant: Mapped[bool] = mapped_column(default=False)
     document_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("documents.id", ondelete="SET NULL"))
+
+    @hybrid_property
+    def awaiting_review(self) -> bool:
+        return self.status == "open" and self.expected_type is not None and self.document_id is not None
+
+    @awaiting_review.inplace.expression
+    @classmethod
+    def _review_expression(cls):
+        return (cls.status == "open") & cls.expected_type.is_not(None) & cls.document_id.is_not(None)
 
 
 class CaseNote(UUIDPk, CreatedAt, Base):

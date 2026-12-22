@@ -4,6 +4,8 @@
 """
 from __future__ import annotations
 
+import hashlib
+
 import pytest
 
 from app.core import crypto
@@ -111,3 +113,20 @@ def test_file_migration_preserves_bytes_and_is_idempotent(monkeypatch, tmp_path)
     assert storage.reencrypt(path.name)
     assert storage.read_bytes(path.name) == original
     assert not storage.reencrypt(path.name)
+
+
+def test_restore_verifies_contents_without_mutating_or_disclosing_paths(monkeypatch, tmp_path):
+    from app.core import storage
+    from scripts.verify_restore import InvalidRestore, check_file
+
+    monkeypatch.setattr(settings, "upload_dir", str(tmp_path))
+    content = b"synthetic document"
+    path = storage.save_bytes(content, folder="documents", ext=".txt")
+    before = storage.absolute(path).read_bytes()
+    check_file(path, len(content), hashlib.sha256(content).hexdigest())
+    with pytest.raises(InvalidRestore, match="checksum"):
+        check_file(path, len(content), hashlib.sha256(b"different").hexdigest())
+    assert before == storage.absolute(path).read_bytes()
+    with pytest.raises(InvalidRestore) as missing:
+        check_file("private-matter-name.txt")
+    assert "private-matter-name" not in str(missing.value)

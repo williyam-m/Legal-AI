@@ -147,7 +147,20 @@ class HearingCreate(BaseModel):
         return self
 
 
+class ReviewedTask(BaseModel):
+    """One open, linked task in the practice's snapshot. No date means keep the deadline."""
+    model_config = {"extra": "forbid"}
+
+    id: uuid.UUID
+    revision: int = Field(ge=1)
+    due_at: datetime | None = None
+
+    _due = field_validator("due_at")(ensure_aware)
+
+
 class HearingUpdate(BaseModel):
+    expected_revision: int | None = Field(default=None, ge=1)
+    task_review: list[ReviewedTask] | None = None
     starts_at: datetime | None = None
     ends_at: datetime | None = None
     court_name: str | None = Field(default=None, max_length=200)
@@ -165,6 +178,17 @@ class HearingUpdate(BaseModel):
     def _times(cls, value: datetime | None) -> datetime | None:
         return ensure_aware(value)
 
+    @model_validator(mode="after")
+    def _review(self) -> "HearingUpdate":
+        if self.task_review is not None:
+            if self.expected_revision is None:
+                raise ValueError("Review the current hearing before changing deadlines.")
+            if len({item.id for item in self.task_review}) != len(self.task_review):
+                raise ValueError("Review each task only once.")
+            if sum(item.due_at is not None for item in self.task_review) > 100:
+                raise ValueError("Change up to 100 deadlines at once.")
+        return self
+
 
 def _task_title(value: str | None) -> str | None:
     if value is None:
@@ -176,6 +200,8 @@ def _task_title(value: str | None) -> str | None:
 
 
 class TaskCreate(BaseModel):
+    hearing_id: uuid.UUID | None = None
+    hearing_revision: int | None = Field(default=None, ge=1)
     source_document_id: uuid.UUID | None = None
     title: str = Field(min_length=2, max_length=200)
     description: str = Field(default="", max_length=4000)
@@ -192,6 +218,9 @@ class TaskCreate(BaseModel):
 
 
 class TaskUpdate(BaseModel):
+    expected_revision: int | None = Field(default=None, ge=1)
+    hearing_id: uuid.UUID | None = None
+    hearing_revision: int | None = Field(default=None, ge=1)
     owner_id: uuid.UUID | None = None
     model_config = {"extra": "forbid"}
 

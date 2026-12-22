@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.jobs import enqueue_after_commit
 from app.core.text import clip, display_name
-from app.core.timeutil import fmt_datetime, fmt_time, now_utc
+from app.core.timeutil import fmt_datetime, now_utc
 from app.modules.assistant.config import AssistantConfig, ReminderRule, load_config
 from app.modules.assistant.models import AssistantSettings, Outreach
 from app.modules.auth.models import User
@@ -58,6 +58,12 @@ def lawyer_label(lawyer: User | None) -> str:
     return display_name(lawyer.full_name, lawyer.role) if lawyer else "your lawyer"
 
 
+def attendance_text(h: Hearing) -> str:
+    if h.client_must_attend:
+        return "Your lawyer has asked you to attend. Check with them about when to arrive and what to bring."
+    return "Your lawyer has marked your attendance as optional."
+
+
 def hearing_text(lawyer: User | None, case: Case, h: Hearing) -> str:
     where = h.court_name or case.court_name
     first = f"Reminder from {lawyer_label(lawyer)}'s office: your case \"{case.title}\" has a hearing on {fmt_datetime(h.starts_at)}"
@@ -66,10 +72,7 @@ def hearing_text(lawyer: User | None, case: Case, h: Hearing) -> str:
     parts = [first + "."]
     if h.purpose and h.purpose.lower() != "hearing":
         parts.append(f"Purpose: {h.purpose}.")
-    if h.client_must_attend:
-        parts.append(f"Please be at the court by {fmt_time(h.starts_at - timedelta(minutes=30))} and carry a photo ID.")
-    else:
-        parts.append("You don't need to attend - your lawyer will appear for you.")
+    parts.append(attendance_text(h))
     return " ".join(parts)
 
 
@@ -144,6 +147,7 @@ async def schedule(
             if existing.status in ("cancelled", "skipped"):
                 existing.status, existing.scheduled_for, existing.channel = "scheduled", when, channel
                 existing.message, existing.attempts, existing.result, existing.completed_at = message, 0, {}, None
+                existing.call_id, existing.last_attempt_at, existing.lawyer_id = None, None, lawyer_id
                 await db.flush()
                 _run_if_due(db, existing)
             return existing
@@ -258,7 +262,8 @@ async def plan_case_update(db: AsyncSession, case: Case, text: str) -> None:
 async def cancel_for_ref(db: AsyncSession, ref_type: str, ref_id: uuid.UUID) -> None:
     await db.execute(
         update(Outreach)
-        .where(Outreach.ref_type == ref_type, Outreach.ref_id == ref_id, Outreach.status == "scheduled")
+        .where(Outreach.ref_type == ref_type, Outreach.ref_id == ref_id,
+               Outreach.status.in_(("scheduled", "in_progress")))
         .values(status="cancelled", completed_at=now_utc())
     )
 

@@ -15,6 +15,7 @@ from app.core.timeutil import fmt_date, fmt_datetime, now_utc
 from app.modules.assistant import planner
 from app.modules.auth.models import User
 from app.modules.calendar import service as calendar
+from app.modules.cases import preparation
 from app.modules.cases.models import Case, CaseEvent, CaseNote, CaseTask, Hearing
 from app.modules.cases.schemas import (
     CaseCreate,
@@ -65,6 +66,7 @@ def stages_for(case: Case) -> tuple[list[dict[str, Any]], int, int]:
 def serialize_hearing(h: Hearing, case: Case | None = None) -> dict[str, Any]:
     data = {
         "id": h.id,
+        "revision": h.revision,
         "case_id": h.case_id,
         "starts_at": h.starts_at,
         "ends_at": h.ends_at,
@@ -85,6 +87,9 @@ def serialize_hearing(h: Hearing, case: Case | None = None) -> dict[str, Any]:
 def serialize_task(t: CaseTask, case_title: str | None = None, *, now: datetime | None = None) -> dict[str, Any]:
     return {
         "id": t.id,
+        "revision": t.revision,
+        "hearing_id": t.hearing_id,
+        "awaiting_review": t.awaiting_review,
         "case_id": t.case_id,
         "case_title": case_title,
         "client_id": t.client_id,
@@ -101,7 +106,7 @@ def serialize_task(t: CaseTask, case_title: str | None = None, *, now: datetime 
         "created_by_assistant": t.created_by_assistant,
         "document_id": t.document_id,
         "created_at": t.created_at,
-        "overdue": bool(t.due_at and t.status == "open" and t.due_at < (now or now_utc())),
+        "overdue": bool(t.due_at and t.status == "open" and not t.awaiting_review and t.due_at < (now or now_utc())),
     }
 
 
@@ -252,7 +257,7 @@ async def timeline(
 async def _next_hearing(db: AsyncSession, case_id: uuid.UUID) -> Hearing | None:
     return await db.scalar(
         select(Hearing)
-        .where(Hearing.case_id == case_id, Hearing.status == "scheduled", Hearing.starts_at >= now_utc() - timedelta(hours=2))
+        .where(Hearing.case_id == case_id, Hearing.status == "scheduled", Hearing.starts_at >= now_utc())
         .order_by(Hearing.starts_at)
         .limit(1)
     )
@@ -279,7 +284,7 @@ async def list_cases(
     now = now_utc()
     next_h = (
         select(func.min(Hearing.starts_at))
-        .where(Hearing.case_id == Case.id, Hearing.status == "scheduled", Hearing.starts_at >= now - timedelta(hours=2))
+        .where(Hearing.case_id == Case.id, Hearing.status == "scheduled", Hearing.starts_at >= now)
         .correlate(Case)
         .scalar_subquery()
     )
@@ -484,7 +489,8 @@ async def case_detail(db: AsyncSession, principal: Any, case: Case) -> dict[str,
     if not principal.is_lawyer:
         task_stmt = task_stmt.where(CaseTask.assignee == "client", CaseTask.client_id == principal.id)
     tasks = (await db.scalars(task_stmt.order_by((CaseTask.status == "open").desc(), CaseTask.due_at.asc().nulls_last(), CaseTask.id))).all()
-    data["tasks"] = [serialize_task(t) for t in tasks]
+    dates = {h.id: h.starts_at for h in hearings}
+    data["tasks"] = [{**serialize_task(t), "hearing_at": dates.get(t.hearing_id)} for t in tasks]
     note_stmt = (
         select(CaseNote, User.full_name, User.role)
         .outerjoin(User, User.id == CaseNote.author_id)
@@ -553,22 +559,38 @@ async def add_hearing(
     return hearing
 
 
-async def _hearing_for(db: AsyncSession, principal: Any, hearing_id: uuid.UUID) -> tuple[Hearing, Case]:
-    hearing = await db.get(Hearing, hearing_id, with_for_update=True)
-    if hearing is None:
-        raise not_found("Hearing")
-    case = await get_case_for(db, principal, hearing.case_id)
-    return hearing, case
-
-
 async def update_hearing(db: AsyncSession, principal: Any, hearing_id: uuid.UUID, data: HearingUpdate) -> Hearing:
     _require_lawyer(principal)
-    hearing, case = await _hearing_for(db, principal, hearing_id)
-    changes = data.model_dump(exclude_unset=True)
+    hearing = await preparation.lock_hearing(db, principal.tenant_id, hearing_id, data.expected_revision)
+    case = await get_case_for(db, principal, hearing.case_id)
+    changes = data.model_dump(exclude_unset=True, exclude={"expected_revision", "task_review"})
     next_date = changes.pop("next_date", None)
     next_purpose = changes.pop("next_purpose", None)
-    new_status = changes.pop("status", None)
-    moved = bool(changes.get("starts_at") and changes["starts_at"] != hearing.starts_at)
+    new_status = changes.pop("status", None) or hearing.status
+    original = hearing.starts_at
+    previous_details = (hearing.client_must_attend, hearing.court_name, hearing.court_hall, hearing.purpose)
+    start = changes.get("starts_at") or original
+    moved = start != original
+    ending = hearing.status == "scheduled" and new_status != "scheduled"
+    if next_date and (new_status not in {"completed", "adjourned"} or next_date <= start):
+        raise bad_request("Choose a later date for a heard or adjourned hearing.")
+
+    # Lock an existing follow-up before any tasks or case activity, in chronological order.
+    follow_up = None
+    if next_date:
+        follow_up = await db.scalar(select(Hearing).where(
+            Hearing.case_id == case.id, Hearing.tenant_id == case.tenant_id,
+            Hearing.id != hearing.id, Hearing.starts_at == next_date, Hearing.status != "cancelled",
+        ).order_by(Hearing.id).limit(1).with_for_update())
+        if follow_up and follow_up.status != "scheduled" and ending:
+            raise bad_request("The next hearing at that time has already ended.")
+
+    linked, proposed = [], {}
+    if ending or (moved and new_status == "scheduled"):
+        target = next_date if ending else start
+        linked, proposed = await preparation.review_preparation(db, hearing, target, data.task_review)
+    elif data.task_review:
+        raise bad_request("Change the hearing date before reviewing preparation deadlines.")
     duration = (hearing.ends_at - hearing.starts_at) if hearing.ends_at else timedelta(hours=1)
     for field, value in changes.items():
         if value is None and field in {"starts_at", "purpose", "client_must_attend"}:
@@ -578,11 +600,11 @@ async def update_hearing(db: AsyncSession, principal: Any, hearing_id: uuid.UUID
         hearing.ends_at = hearing.starts_at + duration
     if hearing.ends_at and hearing.ends_at <= hearing.starts_at:
         raise bad_request("End time must be after the start time.")
-    if next_date and ((new_status or hearing.status) not in {"completed", "adjourned"}
-                      or next_date <= hearing.starts_at):
-        raise bad_request("Choose a later date for a heard or adjourned hearing.")
-
-    if new_status and new_status != hearing.status:
+    details_changed = previous_details != (
+        hearing.client_must_attend, hearing.court_name, hearing.court_hall, hearing.purpose,
+    )
+    attendance = "Your attendance is required." if hearing.client_must_attend else "Your attendance is optional."
+    if new_status != hearing.status:
         hearing.status = new_status
         labels = {"completed": "Hearing held", "adjourned": "Hearing adjourned", "cancelled": "Hearing cancelled"}
         if new_status in labels:
@@ -595,30 +617,40 @@ async def update_hearing(db: AsyncSession, principal: Any, hearing_id: uuid.UUID
         await planner.cancel_for_ref(db, "hearing", hearing.id)
         if new_status == "scheduled":
             await planner.plan_hearing(db, hearing, case)
-    elif moved:
+        if new_status in {"cancelled", "adjourned", "scheduled"}:
+            label = "Hearing restored" if new_status == "scheduled" else labels[new_status]
+            await notify(db, case.client_id, kind=f"hearing.{new_status}",
+                         title=f"{label} · {fmt_datetime(hearing.starts_at)} IST", body=case.title,
+                         link=f"/client/cases/{case.id}?tab=hearings", tenant_id=case.tenant_id, priority="high")
+    elif moved and hearing.status == "scheduled":
         await planner.cancel_for_ref(db, "hearing", hearing.id)
         await planner.plan_hearing(db, hearing, case)
         await add_event(
             db, case, "hearing_rescheduled", f"Hearing moved to {fmt_datetime(hearing.starts_at)}",
+            detail=f"Previously {fmt_datetime(original)} IST · {attendance}",
             actor_type="lawyer", actor_id=principal.id, ref_type="hearing", ref_id=hearing.id,
         )
         await notify(
             db, case.client_id, kind="hearing.rescheduled",
-            title=f"Hearing moved to {fmt_datetime(hearing.starts_at)}", body=case.title,
-            link=f"/client/cases/{case.id}", tenant_id=case.tenant_id, priority="high",
+            title=f"Hearing moved to {fmt_datetime(hearing.starts_at)} IST", body=f"{case.title} · {attendance}",
+            link=f"/client/cases/{case.id}?tab=hearings", tenant_id=case.tenant_id, priority="high",
         )
+    elif details_changed and hearing.status == "scheduled":
+        details = " · ".join(part for part in (
+            hearing.purpose, hearing.court_name or case.court_name,
+            f"Hall {hearing.court_hall}" if hearing.court_hall else None, attendance,
+        ) if part)
+        title = f"Hearing details updated · {fmt_datetime(hearing.starts_at)} IST"
+        await add_event(db, case, "hearing_updated", title, detail=details, actor_type="lawyer",
+                        actor_id=principal.id, ref_type="hearing", ref_id=hearing.id)
+        await notify(db, case.client_id, kind="hearing.updated", title=title, body=f"{case.title} · {details}",
+                     link=f"/client/cases/{case.id}?tab=hearings", tenant_id=case.tenant_id, priority="high")
     elif "outcome_notes" in changes and hearing.outcome_notes:
         memory.index_after_commit(db, "hearing", hearing.id)
     await calendar.sync_hearing_event(db, case, hearing)
 
-    if next_date:
-        # A retry of the same outcome must not schedule the next hearing twice.
-        existing = await db.scalar(select(Hearing.id).where(
-            Hearing.case_id == case.id, Hearing.starts_at == next_date, Hearing.status != "cancelled",
-        ).limit(1))
-        if existing:
-            return hearing
-        await add_hearing(
+    if next_date and not follow_up:
+        follow_up = await add_hearing(
             db, principal, case,
             HearingCreate(
                 starts_at=next_date, court_name=hearing.court_name, court_hall=hearing.court_hall,
@@ -626,12 +658,21 @@ async def update_hearing(db: AsyncSession, principal: Any, hearing_id: uuid.UUID
                 client_must_attend=hearing.client_must_attend,
             ),
         )
+    # Deadline changes use the ordinary task path for reminders, visibility and notifications.
+    # Finished tasks stay on the historical hearing. Without a next date, open work is case-wide.
+    for task in linked:
+        if task.id in proposed:
+            await update_task(db, principal, task.id, TaskUpdate(due_at=proposed[task.id]))
+        if ending:
+            task.hearing_id = follow_up.id if follow_up else None
+    await db.flush()
     return hearing
 
 
 async def delete_hearing(db: AsyncSession, principal: Any, hearing_id: uuid.UUID) -> None:
     _require_lawyer(principal)
-    hearing, case = await _hearing_for(db, principal, hearing_id)
+    hearing = await preparation.lock_hearing(db, principal.tenant_id, hearing_id)
+    case = await get_case_for(db, principal, hearing.case_id)
     await planner.cancel_for_ref(db, "hearing", hearing.id)
     await calendar.remove_hearing_event(db, hearing.id)
     await db.delete(hearing)
@@ -702,7 +743,14 @@ async def add_task(
         source = await get_document_for(db, principal, data.source_document_id)
         if source.case_id != case.id or source.status != "ready":
             raise bad_request("Choose a processed document from this case.")
+    if data.hearing_revision is not None and not data.hearing_id:
+        raise bad_request("Choose the hearing for this revision.")
+    if data.hearing_id:
+        _require_lawyer(principal)
+        hearing = await preparation.lock_hearing(db, principal.tenant_id, data.hearing_id, data.hearing_revision)
+        preparation.check_link(hearing, case.id if case else None)
     task = CaseTask(
+        hearing_id=data.hearing_id,
         document_id=data.source_document_id,
         tenant_id=tenant_id, owner_id=data.owner_id, expected_type=data.expected_type,
         case_id=case.id if case is not None else None,
@@ -748,11 +796,24 @@ async def add_task(
 
 async def update_task(db: AsyncSession, principal: Any, task_id: uuid.UUID, data: TaskUpdate,
                       *, reviewed: uuid.UUID | None = None) -> CaseTask:
+    # A hearing edit takes the same locks in hearing-then-task order.
+    target = None
+    if principal.is_lawyer and data.hearing_id:
+        target = await preparation.lock_hearing(db, principal.tenant_id, data.hearing_id, data.hearing_revision)
+    elif data.status == "open":
+        # A closed task is outside the hearing review snapshot. Serialize a reopen with
+        # an adjournment so it cannot be stranded on an appearance that just ended.
+        visible = CaseTask.tenant_id == principal.tenant_id if principal.is_lawyer else (
+            (CaseTask.client_id == principal.id) & (CaseTask.assignee == "client")
+        )
+        await db.scalar(select(Hearing.id).join(CaseTask, CaseTask.hearing_id == Hearing.id).where(
+            CaseTask.id == task_id, visible,
+        ).with_for_update(of=Hearing))
     # Serialise completion, upload and cancellation so retries cannot duplicate notifications.
     task = await db.get(CaseTask, task_id, with_for_update=True)
     if task is None:
         raise not_found("Task")
-    changes = data.model_dump(exclude_unset=True)
+    changes = data.model_dump(exclude_unset=True, exclude={"expected_revision", "hearing_revision"})
     if principal.is_lawyer:
         if task.tenant_id != principal.tenant_id:
             raise not_found("Task")
@@ -762,6 +823,12 @@ async def update_task(db: AsyncSession, principal: Any, task_id: uuid.UUID, data
         if set(changes) != {"status"} or data.status not in {"open", "done"}:
             raise forbidden("You can only complete or reopen your own tasks.")
 
+    if data.expected_revision is not None and data.expected_revision != task.revision:
+        raise preparation.stale_review()
+    if target:
+        preparation.check_link(target, task.case_id)
+    elif data.hearing_revision is not None:
+        raise bad_request("Choose the hearing for this revision.")
     previous_owner = task.owner_id
     if "owner_id" in changes:
         await _validate_owner(db, task.tenant_id, task.assignee, data.owner_id)
@@ -781,9 +848,13 @@ async def update_task(db: AsyncSession, principal: Any, task_id: uuid.UUID, data
     previous_due = task.due_at
     previous_status = task.status
     for field, value in changes.items():
-        if value is not None or field in ("due_at", "owner_id"):
+        if value is not None or field in ("due_at", "owner_id", "hearing_id"):
             setattr(task, field, value.strip() if isinstance(value, str) else value)
     if new_status and new_status != task.status:
+        if new_status == "open" and task.hearing_id:
+            anchor = await db.get(Hearing, task.hearing_id)
+            if not anchor or anchor.status != "scheduled":
+                task.hearing_id = None
         task.status = new_status
         task.completed_at = now_utc() if new_status == "done" else None
     if not db.is_modified(task):
@@ -804,6 +875,8 @@ async def update_task(db: AsyncSession, principal: Any, task_id: uuid.UUID, data
     detail = ""
     if due_changed:
         detail = f"Due {fmt_datetime(task.due_at)} IST" if task.due_at else "Due date removed"
+        if previous_due:
+            detail += f" · Previously {fmt_datetime(previous_due)} IST"
     if case:
         await add_event(
             db, case, f"task_{task.status}" if status_changed else "task_updated",
@@ -823,6 +896,9 @@ async def update_task(db: AsyncSession, principal: Any, task_id: uuid.UUID, data
         )
     if previous_owner != task.owner_id:
         await _notify_owner(db, task, principal)
+    elif due_changed and task.owner_id and task.owner_id != principal.id and task.status == "open":
+        await notify(db, task.owner_id, kind="task.updated", title=f"Deadline changed: {task.title}",
+                     body=detail, link="/lawyer/tasks?assignee=mine", tenant_id=task.tenant_id)
     targets = {principal.id, lead, previous_owner, task.owner_id}
     if shared:
         targets.add(task.client_id)
@@ -831,7 +907,7 @@ async def update_task(db: AsyncSession, principal: Any, task_id: uuid.UUID, data
 
 
 async def list_tasks(
-    db: AsyncSession, principal: Any, *, status: str | None, assignee: str | None, limit: int = 200
+    db: AsyncSession, principal: Any, *, status: str | None, assignee: str | None, limit: int = 200, actionable: bool = False
 ) -> list[dict[str, Any]]:
     stmt = select(CaseTask, Case.title).outerjoin(Case, Case.id == CaseTask.case_id)
     if principal.is_lawyer:
@@ -840,6 +916,8 @@ async def list_tasks(
             stmt = stmt.where(CaseTask.assignee == assignee)
     else:
         stmt = stmt.where(CaseTask.client_id == principal.id, CaseTask.assignee == "client")
+    if actionable:
+        stmt = stmt.where(~CaseTask.awaiting_review)
     if status:
         stmt = stmt.where(CaseTask.status == status)
     else:

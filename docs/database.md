@@ -42,10 +42,12 @@ users ── calendar_connections (Google tokens, feed token)
 |---|---|
 | `engagements` | `tenant_id`, `lawyer_id`, `client_id`, `status` (requested\|active\|declined\|closed), `practice_area`, `subject`, `description`, `preferred_contact`, `decline_reason`, `responded_at`, `closed_at` |
 | `cases` | `tenant_id`, `client_id`, `lead_lawyer_id`, `engagement_id`, `title`, `case_number`, `cnr_number` (16 chars), `practice_area`, `case_type`, `track` (process template), `stage`, `status` (open\|on_hold\|closed), `priority`, `court_type`, `court_name`, `court_state`, `court_district`, `judge`, `client_role`, `opposing_party`, `opposing_counsel`, `acts_sections[]`, `filing_date`, `description`, `outcome` |
-| `hearings` | `case_id`, `starts_at`, `ends_at`, `court_name`, `court_hall`, `judge`, `purpose`, `status` (scheduled\|completed\|adjourned\|cancelled), `outcome_notes`, `client_must_attend` |
-| `case_tasks` | `case_id?`, `client_id?`, `title`, `description`, `kind` (document\|filing\|payment\|callback\|other), `assignee` (lawyer\|client), `due_at`, `status`, `priority`, `created_by_assistant`, `document_id` |
+| `hearings` | `case_id`, `starts_at`, `ends_at`, `court_name`, `court_hall`, `judge`, `purpose`, `status` (scheduled\|completed\|adjourned\|cancelled), `outcome_notes`, `client_must_attend`, `revision` |
+| `case_tasks` | `case_id?`, `client_id?`, `hearing_id?`, `revision`, `title`, `description`, `kind` (document\|filing\|payment\|callback\|other), `assignee` (lawyer\|client), `owner_id?`, `due_at`, `status`, `priority`, `created_by_assistant`, `document_id`, `expected_type` |
 | `case_notes` | `case_id`, `author_id`, `body`, `visibility` (internal\|client), `source` (typed\|voice) |
 | `case_events` | Timeline: `case_id`, `kind`, `title`, `detail`, `visibility`, `actor_type` (lawyer\|client\|assistant\|system), `ref_type`, `ref_id` |
+
+Migration `0013` starts task and hearing revisions at 1. SQLAlchemy checks the previous revision on ORM writes. A nullable hearing link references `hearings.id` with `ON DELETE SET NULL`. The partial index on `(hearing_id, status)` covers linked tasks. Existing tasks remain unlinked with their original dates. The application validates practice, case and hearing status when assigning links. An open task with both `expected_type` and `document_id` is awaiting review.
 
 ### Communication
 | Table | Key columns |

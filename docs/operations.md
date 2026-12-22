@@ -1,5 +1,9 @@
 # Operations
 
+## Upgrading an existing workspace
+
+Back up PostgreSQL, uploaded files and the separate encryption keys first. For `0013`, pause the previous API and workers, build the new images, run `docker compose run --rm --no-deps api migrate` with PostgreSQL available, then start the updated API, worker and web services. The API entrypoint also runs migrations on startup. Check `/api/health/ready` and worker logs before resuming use. Allow time for the index build on large task tables. Existing deadlines and hearing dates stay unchanged. A schema downgrade drops links and revisions. Restore a matching backup if you need to recover that information.
+
 ## Configuration (`.env`)
 Created by `./scripts/bootstrap.sh` from `.env.example` with random secrets (never overwrites an existing file).
 
@@ -47,6 +51,9 @@ Use a disposable seeded database. Install both JavaScript projects with `npm ci 
 | Page walk | `cd e2e && BASE=http://localhost:5180 npm run pages` | Every public, lawyer and client page (desktop + mobile, light + dark); fails on console errors, 404s and 5xx; screenshots in `e2e/shots/` |
 | Python and database tests | `docker compose exec -T -e LEGALAI_TEST_DB=1 api python -m pytest -q -p no:cacheprovider -o asyncio_default_fixture_loop_scope=function` | Request validation, permissions, deadlines, reminders, dashboard totals, encryption and rotation. Omit the opt-in flag to skip database tests. |
 | Client and practice workflow | `cd e2e && BASE=http://localhost:5180 CHECK_EXTRACTION=1 npm run tasks` | IST deadlines, case picker, reminder actions, scoped AI answers, uploads and source review. Requires the worker and a seeded hearing within 14 days. |
+| Practice tools | `cd e2e && BASE=http://localhost:5180 npm run practice` | Board, evidence, file review, team ownership, signing and billing |
+| Hearing changes | `cd e2e && BASE=http://localhost:5180 npm run hearings` | Two device time zones, private and client tasks, fixed dates, adjournment, stale edits, mobile and dark mode |
+| Preparation benchmark | `docker compose exec -T -e LEGALAI_TEST_DB=1 api python -m scripts.benchmark_preparation` | Creates 10,000 tasks in a temporary transaction and checks visibility counts. Measures 30 warm service calls per scenario and rolls back. Excludes HTTP and browser rendering. |
 | Session recovery | `cd e2e && BASE=http://localhost:5180 npm run session` | Simulated throttling, concurrent tabs, cookie expiry |
 | Long content | `cd e2e && BASE=http://localhost:5180 npm run overflow` | Responsive layouts under stretched user-entered text |
 | Public build | `cd e2e && npm run early-access` | Separate Vite preview with signup intercepted by Playwright, redirects and guide search |
@@ -65,6 +72,18 @@ BASE=http://localhost:5180 RELAY_ONLY=1 npm run --prefix e2e live
 ```
 
 The browser test requires a selected relay candidate for audio and video. Run it again without `RELAY_ONLY` to exercise normal candidate selection. Use a separate, authenticated, publicly reachable TURN service and real networks for staging.
+
+### Restore rehearsal
+
+Use the image matching the backup schema. Quiesce writers for a consistent PostgreSQL dump, uploads snapshot and count report. Preserve the encryption keys separately. Run the following in the source Compose project while writes are stopped. The command overrides the API launch command so migrations, encryption jobs and seeding do not run.
+
+```sh
+docker compose run --rm --no-deps -T api python -m scripts.verify_restore > before.json
+```
+
+Restore the database and files to a separate project with isolated volumes, no external integrations and only PostgreSQL running. Configure the original keys, verify the database and uploads paths, then run the same command there with output redirected to `after.json`. Require both checks to exit successfully and compare the two reports with `cmp before.json after.json`. Keep the reports with the backup.
+
+The checker runs a read-only transaction, counts rows by application table and checks all populated encrypted fields, document lengths and checksums, audio file decryption and task links. It reports only aggregate counts on success. Allow time for a full scan. Use an isolated copy for fault tests such as a missing uploads directory or missing key. Matching counts alone cannot prove that all data is identical. Open a sample matter and file in a separate, offline rehearsal before resuming service.
 
 ## Troubleshooting
 * **Assistant replies are generic / slow**: check `curl localhost:11434/api/tags` lists both models. Without a model the product still works with rule-based replies and extractive answers.

@@ -18,7 +18,7 @@ export function TaskModal({ caseId, caseTitle, hearing, task, initial, onClose, 
   const cases = useApi(chooseCase ? '/tasks/cases' : null, { body: { q: term } })
   const [busy, setBusy] = useState(false)
   const [f, setForm] = useState(() => ({
-    caseId: caseId || task?.case_id || '',
+    caseId: caseId || task?.case_id || '', hearing_id: task?.hearing_id || hearing?.id || '',
     owner_id: task?.owner_id || '', expected_type: '',
     assignee: task?.assignee || 'lawyer',
     kind: task?.kind || 'other',
@@ -30,9 +30,13 @@ export function TaskModal({ caseId, caseTitle, hearing, task, initial, onClose, 
   const shared = f.assignee === 'client'
   const members = useApi(!shared ? '/team' : null)
   const types = useApi(shared && f.kind === 'document' && !task ? '/tasks/document-types' : null)
-  const hearingAt = hearing?.starts_at || cases.data?.items.find((c) => c.id === f.caseId)?.next_hearing_at
+  const choices = useApi(f.caseId ? `/cases/${f.caseId}/task-hearings` : null)
+  const hearings = choices.data?.filter(h => h.case_id === f.caseId) || []
+  const linked = hearings.find(h => h.id === f.hearing_id)
+  const hearingAt = linked?.starts_at || hearings.find(h => new Date(h.starts_at) > new Date())?.starts_at
+  const invalidLink = f.hearing_id && (!linked || (linked.id === hearing?.id && hearing.revision !== linked.revision))
   const due = f.date && f.time ? fromInputs(f.date, f.time) : null
-  const canSave = f.title.trim().length >= 2 && (!f.date || due) && (!shared || f.caseId || task)
+  const canSave = !invalidLink && f.title.trim().length >= 2 && (!f.date || due) && (!shared || f.caseId || task)
   const save = async (event) => {
     event.preventDefault()
     if (busy || !canSave) return
@@ -40,6 +44,9 @@ export function TaskModal({ caseId, caseTitle, hearing, task, initial, onClose, 
     try {
       const path = task ? `/tasks/${task.id}` : f.caseId ? `/cases/${f.caseId}/tasks` : '/tasks'
       const body = { title: f.title.trim(), description: f.description.trim(), priority: f.priority, due_at: due }
+      if (f.hearing_id || task?.hearing_id) body.hearing_id = f.hearing_id || null
+      if (linked) body.hearing_revision = linked.revision
+      if (task) body.expected_revision = task.revision
       if (!shared) body.owner_id = f.owner_id || null
       if (!task && !shared && initial?.source_document_id) body.source_document_id = initial.source_document_id
       if (!task && shared && f.kind === 'document' && f.expected_type) body.expected_type = f.expected_type
@@ -47,7 +54,7 @@ export function TaskModal({ caseId, caseTitle, hearing, task, initial, onClose, 
       else {
         // Keep exact instants and concurrent edits to fields the user did not change.
         if (task.due_at && due && toInputs(task.due_at).date === f.date && toInputs(task.due_at).time === f.time) delete body.due_at
-        for (const key of Object.keys(body)) if (body[key] === task[key]) delete body[key]
+        for (const key of Object.keys(body)) if (key !== 'hearing_id' && body[key] === task[key]) delete body[key]
       }
       await api(path, { method: task ? 'PATCH' : 'POST', body })
       toast(task ? 'Task updated' : shared ? 'Request sent to your client' : 'Practice task added')
@@ -65,12 +72,12 @@ export function TaskModal({ caseId, caseTitle, hearing, task, initial, onClose, 
         {chooseCase && (lookup || term || cases.data?.has_more) && (
           <Field label="Find a case" hint="Showing up to 30 matches. Search by client, case title, case number or CNR.">
             <input className="input" type="search" value={lookup} maxLength={100}
-              onChange={(e) => { setLookup(e.target.value); set({ caseId: '' }) }} />
+              onChange={(e) => { setLookup(e.target.value); set({ caseId: '', hearing_id: '' }) }} />
           </Field>
         )}
         {chooseCase ? (
           <Field label="Case">
-            <select className="select" disabled={cases.loading || term !== lookup.trim()} value={f.caseId} onChange={(e) => set({ caseId: e.target.value })}>
+            <select className="select" disabled={cases.loading || term !== lookup.trim()} value={f.caseId} onChange={(e) => set({ caseId: e.target.value, hearing_id: '' })}>
               <option value="">{cases.loading ? 'Loading cases…' : shared ? 'Choose a case' : 'General practice task'}</option>
               {cases.data?.items.map((c) => <option key={c.id} value={c.id}>{c.title} · {c.case_number || c.client_name}</option>)}
             </select>
@@ -98,6 +105,14 @@ export function TaskModal({ caseId, caseTitle, hearing, task, initial, onClose, 
           {!task && <Field label="Type"><select className="select" value={f.kind} onChange={(e) => set({ kind: e.target.value })}>{Object.entries(TYPES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>}
           <Field label="Priority"><select className="select" value={f.priority} onChange={(e) => set({ priority: e.target.value })}><option value="normal">Normal</option><option value="high">High</option></select></Field>
         </div>
+        {f.caseId && (hearings.length > 0 || f.hearing_id) && <Field label="Prepare for" hint={linked ? 'You can review this deadline when the hearing moves.' : 'Case-wide tasks appear at every hearing.'}>
+          <select className="select" value={f.hearing_id} disabled={choices.loading} onChange={e => set({ hearing_id: e.target.value })}>
+            <option value="">Whole case</option>
+            {hearings.map(h => <option key={h.id} value={h.id}>{fmtDateTime(h.starts_at)} · {h.purpose}</option>)}
+          </select>
+        </Field>}
+        {f.caseId && choices.error && <ErrorState error={choices.error} onRetry={choices.reload} />}
+        {invalidLink && !choices.loading && <p className="task-alert small" role="alert">This hearing changed. Close and reopen the task to check the new date.</p>}
         <div className="task-fields">
           <Field label="Due date"><input className="input" type="date" value={f.date} onChange={(e) => set({ date: e.target.value })} /></Field>
           <Field label="Due time (IST)"><input className="input" type="time" value={f.time} disabled={!f.date} required={!!f.date} onChange={(e) => set({ time: e.target.value })} /></Field>
@@ -134,7 +149,7 @@ function TaskRow({ task: t, owner, isLawyer, showCase, onChanged, onEdit, onCanc
         await api('/documents', { method: 'POST', form })
         toast(t.expected_type ? 'File sent for review' : 'Document uploaded and task completed')
       } else {
-        await api(`/tasks/${t.id}`, { method: 'PATCH', body: { status: done ? 'open' : 'done' } })
+        await api(`/tasks/${t.id}`, { method: 'PATCH', body: { expected_revision: t.revision, status: done ? 'open' : 'done' } })
         toast(done ? 'Task reopened' : 'Task completed')
       }
       onChanged()
@@ -157,7 +172,8 @@ function TaskRow({ task: t, owner, isLawyer, showCase, onChanged, onEdit, onCanc
         <div className="task-meta">
           <span>{TYPES[t.kind]}</span>
           {isLawyer && <span>{t.assignee === 'client' ? t.client_name || 'Client' : owner || 'Practice'}</span>}
-          {pending && <span>Awaiting review</span>}
+          {t.hearing_at && <span>Hearing · {fmtDateTime(t.hearing_at)} IST</span>}
+          {pending && <span>{isLawyer ? 'Awaiting review' : 'File received · waiting for your lawyer'}</span>}
           {pending && isLawyer && <button className="btn btn-sm" onClick={() => setReview(true)}>Review file</button>}
           {isLawyer && t.assignee === 'lawyer' && t.document_id && <button className="btn btn-sm" onClick={() => setReview(true)}>View source</button>}
           {review && isLawyer && t.document_id && <SubmissionReview task={t} onChanged={onChanged} onClose={() => setReview(false)} />}
@@ -165,8 +181,8 @@ function TaskRow({ task: t, owner, isLawyer, showCase, onChanged, onEdit, onCanc
         </div>
       </div>
       <div className="task-deadline">
-        <span className={t.overdue ? 'task-alert' : 'muted'}>{done ? 'Completed' : t.overdue ? 'Overdue' : t.due_at ? 'Due' : 'No due date'}</span>
-        {(done ? t.completed_at : t.due_at) && <time dateTime={done ? t.completed_at : t.due_at}>{fmtDateTime(done ? t.completed_at : t.due_at)} IST</time>}
+        {pending ? <span className="badge">In review</span> : <span className={t.overdue ? 'task-alert' : 'muted'}>{done ? 'Completed' : t.overdue ? 'Overdue' : t.due_at ? 'Due' : 'No due date'}</span>}
+        {!pending && (done ? t.completed_at : t.due_at) && <time dateTime={done ? t.completed_at : t.due_at}>{fmtDateTime(done ? t.completed_at : t.due_at)} IST</time>}
       </div>
       {!done && (isLawyer || upload) && <div className="row gap-4 task-actions">
         {isLawyer && <>
@@ -193,7 +209,7 @@ export function TaskList({ tasks, isLawyer, caseTitle, showCase = false, onChang
   const toast = useToast()
   const remove = async () => {
     try {
-      await api(`/tasks/${cancel.id}`, { method: 'DELETE' })
+      await api(`/tasks/${cancel.id}`, { method: 'PATCH', body: { expected_revision: cancel.revision, status: 'cancelled' } })
       toast('Task cancelled')
       setCancel(null)
       onChanged()

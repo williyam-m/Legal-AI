@@ -34,13 +34,14 @@ from app.core.realtime import is_online, publish, publish_after_commit
 from app.core.redis import get_redis
 from app.core.text import clip, display_name, first_name, initials
 from app.core.timeutil import now_utc
-from app.modules.assistant import agent
+from app.modules.assistant import agent, planner
 from app.modules.assistant import when as when_mod
 from app.modules.assistant.config import AssistantConfig
 from app.modules.assistant.models import Outreach
 from app.modules.assistant.service import get_config, log_action
 from app.modules.auth.models import User
 from app.modules.calls.models import Call
+from app.modules.cases.models import Hearing
 from app.modules.chat.models import Conversation
 from app.modules.chat.service import get_conversation_for, get_or_create_conversation, other_party, post_message
 from app.modules.lawyers.models import LawyerProfile
@@ -276,7 +277,7 @@ async def start_call(db: AsyncSession, principal: Any, conversation_id: uuid.UUI
     return call
 
 
-async def start_outbound(db: AsyncSession, outreach: Outreach, text: str, cfg: AssistantConfig) -> Call:
+async def start_outbound(db: AsyncSession, outreach: Outreach, cfg: AssistantConfig) -> Call:
     """The assistant rings a client (reminder call)."""
     conv = await get_or_create_conversation(db, outreach.tenant_id, outreach.lawyer_id, outreach.client_id)
     call = Call(
@@ -284,7 +285,7 @@ async def start_outbound(db: AsyncSession, outreach: Outreach, text: str, cfg: A
         client_id=outreach.client_id, caller_id=None, direction="assistant_outbound", handled_by="assistant",
         status="ringing", outreach_id=outreach.id, transcript=[],
         meta={"assistant_name": cfg.persona.name, "ring_seconds": settings.call_ring_seconds,
-              "purpose": outreach.kind, "script": text},
+              "purpose": outreach.kind},
     )
     db.add(call)
     await db.flush()
@@ -505,23 +506,45 @@ async def _assistant_call(db: AsyncSession, principal: Any, call_id: uuid.UUID) 
     return call, lawyer, principal.user, await get_config(db, call.lawyer_id)
 
 
-def _outbound_opening(call: Call, client: User, lawyer: User, cfg: AssistantConfig) -> str:
-    script = (call.meta or {}).get("script") or ""
-    opener = f"Hello {first_name(client.full_name)}, this is {cfg.persona.name} calling from " \
-             f"{display_name(lawyer.full_name, lawyer.role)}'s office."
-    if (call.meta or {}).get("purpose") in CONFIRM_KINDS:
-        return f"{opener} {script} Will you be able to make it?"
-    return f"{opener} {script} Do you have any questions?"
+async def _current_outreach(db: AsyncSession, call: Call) -> Outreach | None:
+    if not call.outreach_id:
+        return None
+    row = await db.get(Outreach, call.outreach_id, with_for_update=True, populate_existing=True)
+    if not row or row.status != "in_progress" or row.call_id != call.id or row.client_id != call.client_id:
+        return None
+    return row
+
+
+async def _outbound_opening(db, call: Call, client: User, lawyer: User, cfg: AssistantConfig) -> str:
+    # Read the encrypted reminder and the source again after ringing. No script in plain call metadata.
+    outreach = await _current_outreach(db, call)
+    script = await planner.compose_message(db, outreach) if outreach else None
+    if not script:
+        call.meta = {**call.meta, "awaiting_confirm": False}
+        return "This reminder is no longer current. Please check the latest details in your case."
+    confirm = outreach.kind in CONFIRM_KINDS
+    if outreach.ref_type == "hearing":
+        hearing = await db.get(Hearing, outreach.ref_id)
+        confirm = bool(hearing and hearing.client_must_attend)
+    outreach.message = script
+    call.meta = {**call.meta, "awaiting_confirm": confirm}
+    opener = (f"Hello {first_name(client.full_name)}, this is {cfg.persona.name} calling from "
+              f"{display_name(lawyer.full_name, lawyer.role)}'s office.")
+    question = "Will you be able to make it?" if confirm else "Do you have any questions?"
+    return f"{opener} {script} {question}"
 
 
 async def assistant_start(db: AsyncSession, principal: Any, call_id: uuid.UUID, *, speak: bool = True) -> dict[str, Any]:
     call, lawyer, client, cfg = await _assistant_call(db, principal, call_id)
     existing = [t for t in (call.transcript or []) if t.get("role") == "assistant"]
-    if existing:  # reconnect: repeat the last thing said
+    if existing:
         reply = existing[-1]["text"]
+        if call.direction == "assistant_outbound":
+            outreach = await _current_outreach(db, call)
+            if not outreach or await planner.compose_message(db, outreach) != outreach.message:
+                reply = "This reminder is no longer current. Please check the latest details in your case."
     elif call.direction == "assistant_outbound":
-        reply = _outbound_opening(call, client, lawyer, cfg)
-        call.meta = {**(call.meta or {}), "awaiting_confirm": (call.meta or {}).get("purpose") in CONFIRM_KINDS}
+        reply = await _outbound_opening(db, call, client, lawyer, cfg)
         _add_turn(call, "assistant", reply)
     else:
         reply = await agent.call_greeting(db, lawyer=lawyer, client=client, tenant_id=call.tenant_id, cfg=cfg,
@@ -541,18 +564,19 @@ async def _confirm_reply(db: AsyncSession, call: Call, client: User, lawyer: Use
     if not (call.meta or {}).get("awaiting_confirm"):
         return None
     lawyer_name = display_name(lawyer.full_name, lawyer.role)
-    outreach = await db.get(Outreach, call.outreach_id) if call.outreach_id else None
+    outreach = await _current_outreach(db, call)
+    if not outreach or await planner.compose_message(db, outreach) != outreach.message:
+        call.meta = {**call.meta, "awaiting_confirm": False}
+        return "This reminder has changed. Please check the latest details with your lawyer."
     if when_mod.is_yes(text):
         call.meta = {**call.meta, "awaiting_confirm": False, "confirmed": True}
-        if outreach:
-            outreach.result = {**(outreach.result or {}), "confirmed": True}
+        outreach.result = {**(outreach.result or {}), "confirmed": True}
         return f"Thank you, {first_name(client.full_name)}. I've noted that you'll be there. Is there anything else?"
     if when_mod.is_no(text):
         call.meta = {**call.meta, "awaiting_confirm": False, "confirmed": False}
-        if outreach:
-            outreach.result = {**(outreach.result or {}), "confirmed": False}
+        outreach.result = {**(outreach.result or {}), "confirmed": False}
         await notify(db, lawyer.id, kind="assistant.urgent", title=f"{client.full_name} can't make it",
-                     body=clip((call.meta or {}).get("script", ""), 200), link="/lawyer/calls",
+                     body=clip(outreach.message, 200), link="/lawyer/calls",
                      tenant_id=call.tenant_id, priority="high")
         return (f"I understand. I'll let {lawyer_name} know right away so they can plan for it. "
                 "Would you like to tell me the reason, or is there anything else?")

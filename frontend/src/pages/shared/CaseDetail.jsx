@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft, Bot, Brain, Check, Clock, Gavel, ListChecks, MessageSquare, NotebookPen,
@@ -6,13 +6,14 @@ import {
 } from 'lucide-react'
 import { AskInput, AskThread, useAsk } from '../../components/AIChatBar'
 import { DocumentList, UploadZone } from '../../components/Documents'
+import Hearings, { HearingModal } from '../../components/Hearings'
 import CourtRecords from '../../components/CourtRecords'
 import { TaskList, TaskModal } from '../../components/TaskTools'
 import { DictateButton, ListenButton } from '../../components/Voice'
 import { Confirm, Empty, ErrorState, Field, Modal, PageLoader, ProgressBar, Segmented, Tabs, useToast } from '../../components/ui'
 import { api } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
-import { dayKey, fmtDate, fmtDateTime, fromInputs, timeAgo, toInputs, untilText } from '../../lib/format'
+import { dayKey, fmtDate, fmtDateTime, timeAgo } from '../../lib/format'
 import { useApi, useCatalog } from '../../lib/hooks'
 import { useEvent } from '../../lib/realtime'
 
@@ -20,80 +21,6 @@ const Billing = lazy(() => import('./Billing'))
 const Evidence = lazy(() => import('../lawyer/Evidence'))
 
 /* ---------------------------------------------------------------- forms */
-function HearingModal({ caseId, hearing, suggestion, onClose, onSaved }) {
-  const toast = useToast()
-  const editing = !!hearing
-  const init = hearing ? toInputs(hearing.starts_at)
-    : suggestion ? { date: suggestion.date, time: '' }
-    : { date: toInputs(new Date(Date.now() + 7 * 86400000)).date, time: '10:30' }
-  const [f, setF] = useState({
-    date: init.date, time: init.time, purpose: hearing?.purpose || '', court_hall: hearing?.court_hall || '',
-    court_name: hearing?.court_name || '', judge: hearing?.judge || '', client_must_attend: hearing?.client_must_attend ?? true,
-    status: hearing?.status || 'scheduled', outcome_notes: hearing?.outcome_notes || '', next_date: '', next_time: '10:30', next_purpose: '',
-  })
-  const [busy, setBusy] = useState(false)
-  const set = (p) => setF((x) => ({ ...x, ...p }))
-  const missingTime = (f.status === 'scheduled' && (!f.date || !f.time)) || (f.next_date && !f.next_time)
-  const save = async () => {
-    if (busy || missingTime) return
-    setBusy(true)
-    try {
-      if (editing) {
-        const body = { purpose: f.purpose, court_hall: f.court_hall || null, court_name: f.court_name || null, judge: f.judge || null, client_must_attend: f.client_must_attend, status: f.status, outcome_notes: f.outcome_notes || null }
-        if (f.status === 'scheduled') body.starts_at = fromInputs(f.date, f.time)
-        if (['completed', 'adjourned'].includes(f.status) && f.next_date) { body.next_date = fromInputs(f.next_date, f.next_time); body.next_purpose = f.next_purpose || null }
-        await api(`/hearings/${hearing.id}`, { method: 'PATCH', body })
-      } else {
-        await api(`/cases/${caseId}/hearings`, { method: 'POST', body: { starts_at: fromInputs(f.date, f.time), purpose: f.purpose, court_hall: f.court_hall || null, court_name: f.court_name || null, judge: f.judge || null, client_must_attend: f.client_must_attend } })
-      }
-      toast(editing ? 'Hearing updated' : 'Hearing added to the calendar'); onSaved(); onClose()
-    } catch (e) { toast(e.message, { error: true }) } finally { setBusy(false) }
-  }
-  return (
-    <Modal title={editing ? 'Update hearing' : suggestion ? 'Review hearing date' : 'Add a hearing'} onClose={busy ? undefined : onClose} footer={<><button className="btn" disabled={busy} onClick={onClose}>Cancel</button><button className="btn btn-primary" disabled={busy || !!missingTime} onClick={save}>{busy && <span className="spinner" />}Save</button></>}>
-      {suggestion && <div className="notice col">
-        <span>Check the extracted date against the original and enter the hearing time in IST. Saving will notify the client.</span>
-        <a className="link" href={suggestion.doc.url} target="_blank" rel="noreferrer">Open {suggestion.doc.name}</a>
-      </div>}
-      {editing && (
-        <Field label="What happened?">
-          <Segmented value={f.status} onChange={(status) => set({ status })} options={[{ value: 'scheduled', label: 'Scheduled' }, { value: 'completed', label: 'Heard' }, { value: 'adjourned', label: 'Adjourned' }, { value: 'cancelled', label: 'Cancelled' }]} />
-        </Field>
-      )}
-      {(!editing || f.status === 'scheduled') && (
-        <div className="grid-2">
-          <Field label="Date"><input className="input" type="date" value={f.date} onChange={(e) => set({ date: e.target.value })} /></Field>
-          <Field label="Time (IST)"><input className="input" type="time" value={f.time} onChange={(e) => set({ time: e.target.value })} /></Field>
-        </div>
-      )}
-      <Field label="Purpose"><input className="input" placeholder="e.g. Evidence of complainant, Arguments, Counter filing" value={f.purpose} onChange={(e) => set({ purpose: e.target.value })} /></Field>
-      <div className="grid-2">
-        <Field label="Court hall"><input className="input" value={f.court_hall} onChange={(e) => set({ court_hall: e.target.value })} /></Field>
-        <Field label="Judge (optional)"><input className="input" value={f.judge} onChange={(e) => set({ judge: e.target.value })} /></Field>
-      </div>
-      <Field label="Court (if different from the case)"><input className="input" value={f.court_name} onChange={(e) => set({ court_name: e.target.value })} /></Field>
-      <label className="check"><input type="checkbox" checked={f.client_must_attend} onChange={(e) => set({ client_must_attend: e.target.checked })} />Client must attend</label>
-      {editing && f.status !== 'scheduled' && (
-        <>
-          <Field label="Notes on what happened" hint="Shared with your client in the case timeline.">
-            <div className="row-top"><textarea className="textarea" value={f.outcome_notes} onChange={(e) => set({ outcome_notes: e.target.value })} /><DictateButton onText={(t) => set({ outcome_notes: `${f.outcome_notes} ${t}`.trim() })} /></div>
-          </Field>
-          {['completed', 'adjourned'].includes(f.status) && (
-            <div className="card card-pad col gap-12" style={{ background: 'var(--bg-soft)' }}>
-              <b className="small">Next date of hearing</b>
-              <div className="grid-2">
-                <Field label="Date"><input className="input" type="date" value={f.next_date} onChange={(e) => set({ next_date: e.target.value })} /></Field>
-                <Field label="Time (IST)"><input className="input" type="time" value={f.next_time} onChange={(e) => set({ next_time: e.target.value })} /></Field>
-              </div>
-              <Field label="Listed for"><input className="input" value={f.next_purpose} onChange={(e) => set({ next_purpose: e.target.value })} /></Field>
-            </div>
-          )}
-        </>
-      )}
-    </Modal>
-  )
-}
-
 function EditCaseModal({ c, onClose, onSaved }) {
   const toast = useToast()
   const catalog = useCatalog()
@@ -166,29 +93,6 @@ function Stages({ c, isLawyer, onChanged }) {
         </Modal>
       )}
     </div>
-  )
-}
-
-function Hearings({ c, isLawyer, onChanged }) {
-  const [edit, setEdit] = useState(null)
-  if (!c.hearings.length) return <Empty icon={Gavel} title="No hearings yet">{isLawyer ? 'Add the next date to remind your client automatically.' : 'Hearing dates will show here.'}</Empty>
-  return (
-    <>
-      <div className="list">
-        {c.hearings.map((h) => (
-          <div key={h.id} className={`list-item ${isLawyer ? 'clickable' : ''}`} onClick={() => isLawyer && setEdit(h)}>
-            <div style={{ width: 54, textAlign: 'center' }}><div className="tiny muted">{fmtDate(h.starts_at, { weekday: false }).split(' ')[1]}</div><div style={{ fontSize: 22, fontWeight: 600 }}>{fmtDate(h.starts_at, { weekday: false }).split(' ')[0]}</div></div>
-            <div className="grow">
-              <b>{h.purpose}</b>
-              <div className="small muted">{fmtDateTime(h.starts_at)}{h.court_hall ? ` · Hall ${h.court_hall}` : ''}{h.judge ? ` · ${h.judge}` : ''}</div>
-              {h.outcome_notes && <div className="small mt-4">{h.outcome_notes}</div>}
-            </div>
-            <span className={`badge ${h.status === 'scheduled' ? '' : 'badge-soft'}`}>{h.status === 'scheduled' ? untilText(h.starts_at) : h.status === 'completed' ? 'Heard' : h.status.charAt(0).toUpperCase() + h.status.slice(1)}</span>
-          </div>
-        ))}
-      </div>
-      {edit && <HearingModal caseId={c.id} hearing={edit} onClose={() => setEdit(null)} onSaved={onChanged} />}
-    </>
   )
 }
 
@@ -301,7 +205,7 @@ function CaseAssistant({ caseId, isLawyer, language }) {
       <div className="card-head"><div className="row"><Sparkles size={16} /><h3>Ask about this case</h3></div></div>
       <div className="card-body col gap-12" style={{ maxHeight: 460, overflowY: 'auto' }}>
         <AskThread messages={messages} busy={busy} onPick={ask} language={language}
-          suggestions={isLawyer ? ['List the open tasks for this case', 'Summarise the case so far', 'Prepare me for the next hearing', 'Draft an update for the client'] : ['What do I need to do now?', 'Explain where my case stands', 'What should I bring to the next hearing?', 'What happens after this stage?']} />
+          suggestions={isLawyer ? ['List the open tasks for this case', 'Summarise the case so far', 'Prepare me for the next hearing', 'Draft an update for the client'] : ['What do I need to do now?', 'Prepare me for the next hearing', 'Explain where my case stands', 'What should I bring to the next hearing?', 'What happens after this stage?']} />
       </div>
       <div className="card-body" style={{ borderTop: '1px solid var(--line)' }}><AskInput onAsk={ask} busy={busy} onStop={stop} language={language} placeholder="Ask about this case…" /></div>
     </div>
@@ -318,15 +222,25 @@ export default function CaseDetail() {
   const tab = ['hearings', 'tasks', 'documents', 'notes', 'timeline', 'billing', ...(isLawyer ? ['memory', 'evidence'] : [])].includes(requestedTab) ? requestedTab : 'overview'
   const setTab = (value) => setParams(value === 'overview' ? {} : { tab: value })
   const [modal, setModal] = useState(null)
-  useEvent('case.updated', (e) => { if (e.case_id === caseId) reload() })
-  useEvent('task.updated', () => reload())
-  useEvent('document.updated', (e) => { if (e.case_id === caseId) reload() })
+  // One save can publish calendar, hearing and many task updates together.
+  const timer = useRef(null)
+  useEffect(() => () => clearTimeout(timer.current), [caseId])
+  const refresh = e => {
+    if (e?.case_id && e.case_id !== caseId) return
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => reload(), 150)
+  }
+  useEvent('case.updated', refresh)
+  useEvent('task.updated', refresh)
+  useEvent('document.updated', refresh)
+  useEvent('calendar.updated', refresh)
+  useEvent('ready', refresh)
 
-  if (loading) return <div className="page"><PageLoader /></div>
+  if (loading || (!error && c?.id !== caseId)) return <div className="page"><PageLoader /></div>
   if (error) return <div className="page"><ErrorState error={error} onRetry={reload} /></div>
   const base = isLawyer ? '/lawyer' : '/client'
   const other = isLawyer ? c.client : c.lawyer
-  const openTasks = c.tasks.filter((t) => t.status === 'open').length
+  const openTasks = c.tasks.filter(t => t.status === 'open' && (isLawyer || !t.awaiting_review)).length
   const date = params.get('hearing')
   const docId = params.get('document')
   const source = isLawyer && date && c.documents.find((d) =>
@@ -406,7 +320,7 @@ export default function CaseDetail() {
           </div>
         )}
         {tab === 'hearings' && <>
-          <div className="card"><Hearings c={c} isLawyer={isLawyer} onChanged={reload} /></div>
+          <div className="card"><Hearings key={c.id} c={c} isLawyer={isLawyer} onChanged={reload} /></div>
           {isLawyer && <CourtRecords key={c.id} matter={c} onChange={reload} />}
         </>}
         {tab === 'tasks' && <div className="card">{isLawyer && <div className="card-head"><span className="small muted">Clients can see only tasks assigned to them.</span><button className="btn btn-sm" onClick={() => setModal('task')}><Plus />Add task</button></div>}<TaskList tasks={c.tasks} caseTitle={c.title} isLawyer={isLawyer} onChanged={reload} /></div>}
@@ -419,7 +333,7 @@ export default function CaseDetail() {
       </div>
 
       {modal === 'hearing' && <HearingModal caseId={c.id} onClose={() => setModal(null)} onSaved={reload} />}
-      {modal === 'task' && <TaskModal caseId={c.id} caseTitle={c.title} hearing={c.next_hearing} onClose={() => setModal(null)} onSaved={reload} />}
+      {modal === 'task' && <TaskModal caseId={c.id} caseTitle={c.title} onClose={() => setModal(null)} onSaved={reload} />}
       {modal === 'edit' && <EditCaseModal c={c} onClose={() => setModal(null)} onSaved={reload} />}
     </div>
   )
