@@ -67,6 +67,17 @@ try {
   await button(card, 'Follow up').click()
   await page.getByLabel('Task title').waitFor()
   await page.keyboard.press('Escape')
+  await page.goto(base + '/lawyer/review')
+  await page.getByRole('tab', { name: 'Consistency' }).click()
+  await button(page, 'Paste text').click()
+  for (const name of ['First', 'Second']) {
+    await page.getByPlaceholder('Name (e.g. Counterparty draft)').fill(name)
+    await page.getByPlaceholder('Paste the text here').fill('1. "Period" means the ' + name + ' year.\n2. Period follows clause 9.')
+    await button(page, 'Use this text').click()
+  }
+  await button(page, 'Check consistency').click()
+  await page.getByRole('heading', { name: 'Different definition wording · Period' }).waitFor()
+  await fits(page, 'consistency')
   const citation = `Test source ${token}`
   const pub = { kind: 'judgment', citation, title: 'Fictional test material', as_of: '2025-01-12',
     jurisdiction: 'Test', body: 'This record is for checking the exact phrase in the test.', source_url: 'https://example.org/test' }
@@ -261,7 +272,7 @@ try {
   const [statement] = await Promise.all([client.page.waitForEvent('download'), button(client.page, 'Download Word').click()])
   assert.equal(statement.suggestedFilename(), 'invoice.docx')
   assert.deepEqual(errors, [])
-  console.log('PASS · library, topics, comparisons, citation review, evidence, deadline ownership, paper book, hearing plan, file review, signing, private revisions, invoices and receipts')
+  console.log('PASS · board, agreements, library, topics, comparisons, citation review, evidence, deadline ownership, paper book, hearing plan, file review, signing, private revisions, invoices and receipts')
 } finally {
   await browser.close()
 }

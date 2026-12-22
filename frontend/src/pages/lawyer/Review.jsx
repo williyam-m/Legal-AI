@@ -11,6 +11,7 @@ import { MatterPicker, Redline, RiskBadge, SourcePicker, StatusPill, useMatters,
 import { api, downloadFile } from '../../lib/api'
 import { fmtDate, timeAgo } from '../../lib/format'
 import { useApi } from '../../lib/hooks'
+import '../../styles/records.css'
 import { useEvent } from '../../lib/realtime'
 
 const TOOLS = [
@@ -31,14 +32,73 @@ export function ReviewPage() {
       <div className="page-head">
         <div><h1>Review</h1><p>Review agreements, compare versions, build tables and chronologies - every point linked to the text it comes from.</p></div>
       </div>
-      <Tabs value={tab} onChange={setTab} tabs={[{ value: 'recent', label: 'Recent' }, { value: 'new', label: 'New review' }, { value: 'playbooks', label: 'Playbooks' }]} />
+      <Tabs value={tab} onChange={setTab} tabs={[{ value: 'recent', label: 'Recent' }, { value: 'new', label: 'New review' }, { value: 'consistency', label: 'Consistency' }, { value: 'playbooks', label: 'Playbooks' }]} />
       <div className="mt-24">
         {tab === 'recent' && <RecentAnalyses onNew={() => setTab('new')} />}
         {tab === 'new' && <NewAnalysis />}
+        {tab === 'consistency' && <Consistency />}
         {tab === 'playbooks' && <Playbooks />}
       </div>
     </div>
   )
+}
+
+function Consistency() {
+  const options = useSourceOptions()
+  const [sources, setSources] = useState([])
+  const [report, setReport] = useState(null)
+  const [filter, setFilter] = useState('')
+  const [busy, setBusy] = useState(false)
+  const toast = useToast()
+  const check = async download => {
+    if (busy) return
+    setBusy(true)
+    try {
+      const path = '/review/consistency'
+      if (download) await downloadFile(path, 'consistency-review.docx', { download: true }, { sources })
+      else {
+        setReport(await api(path, { method: 'POST', body: { sources } }))
+        setFilter('')
+      }
+    } catch (e) { toast(e.message, { error: true }) } finally { setBusy(false) }
+  }
+  const rows = report?.findings.filter(r => !filter || r.kind === filter) || []
+  return <section className="record-page col gap-16">
+    <div className="card card-pad col gap-12">
+      <h3>Check agreement consistency</h3>
+      <p className="small muted">Find missing clause numbers and check quoted terms. Add related documents to compare definition wording. This check runs without a language model.</p>
+      <div inert={busy}>
+        <SourcePicker max={5} label="Agreements and schedules" options={options} value={sources}
+          onChange={next => { setReport(null); setSources(next) }} />
+      </div>
+      <div className="row wrap">
+        <button className="btn btn-primary" disabled={!sources.length || busy} onClick={() => check(false)}>Check consistency</button>
+        {report && <button className="btn" disabled={busy} onClick={() => check(true)}><Download />Recheck & export Word</button>}
+      </div>
+    </div>
+    {report && <>
+      <div className="notice col gap-8 small">
+        {report.documents.map(d => <div key={d.name}><b>{d.name}</b> · Clause numbers {d.headings} · Defined terms {d.terms} · References {d.references}
+          {d.at_limit && <b> · Scanned the first 120,000 characters</b>}</div>)}
+        <p>{report.notice}</p>
+        {report.limited && <b>Showing the first 120 findings.</b>}
+      </div>
+      <div className="row between wrap">
+        <b>Items to review · {rows.length}</b>
+        <select className="select" style={{ maxWidth: 330 }} value={filter} aria-label="Filter findings" onChange={e => setFilter(e.target.value)}>
+          <option value="">All findings</option>
+          {[...new Set(report.findings.map(r => r.kind))].map(kind => <option key={kind}>{kind}</option>)}
+        </select>
+      </div>
+      {rows.map((row, i) => <article className="card card-pad col gap-12" key={i}>
+        <h3>{row.kind} · {row.label}</h3>
+        {[row.source, row.other].filter(Boolean).map((s, j) => <div key={j} className="col gap-4">
+          <b className="small">{s.name} · Line {s.line}</b>
+          <p className="record-excerpt small">{s.excerpt}</p>
+        </div>)}
+      </article>)}
+    </>}
+  </section>
 }
 
 function RecentAnalyses({ onNew }) {

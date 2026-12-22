@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import uuid
@@ -18,7 +19,7 @@ from app.core.ratelimit import hit
 from app.core.realtime import json_default
 from app.core.text import clip
 from app.modules.india.catalog import LANGUAGES
-from app.modules.studio import authorities, drafting, evidence, library, proof, research, review, signatures
+from app.modules.studio import authorities, consistency, drafting, evidence, library, proof, research, review, signatures
 from app.modules.studio import service as studio
 from app.modules.studio import templates as tpl
 from app.modules.studio import textops
@@ -413,6 +414,23 @@ class Source(BaseModel):
     id: uuid.UUID | None = None
     text: str | None = Field(default=None, max_length=200_000)
     name: str | None = Field(default=None, max_length=200)
+
+
+class ConsistencyRequest(BaseModel):
+    sources: list[Source] = Field(min_length=1, max_length=5)
+
+
+@router.post("/review/consistency")
+async def consistency_check(body: ConsistencyRequest, principal: LawyerUser, db: DB, download: bool = False):
+    await hit(f"agreement-check:{principal.id}", 20, 300)
+    if any(s.type != "text" and not s.id for s in body.sources):
+        raise bad_request("Select a source for each document.")
+    sources = [await studio.load_source(db, principal, s.model_dump(mode="json")) for s in body.sources]
+    await commit(db)
+    report = await asyncio.to_thread(consistency.inspect, sources, studio.MAX_SOURCE_CHARS)
+    if download:
+        return _file(await asyncio.to_thread(consistency.export, report), "consistency-review.docx", DOCX)
+    return report
 
 
 @router.post("/research/check")

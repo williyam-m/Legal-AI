@@ -123,7 +123,7 @@ export default function HearingPlan({ matter, files, reload }) {
     <p className="small muted">Practice only · Prepare questions and order the issues for the hearing. Linked quotations are retained in these notes even if a file is removed.</p>
     {data.editor && <p className="small muted">Revision {data.revision} · {data.editor} · {fmtDateTime(data.edited_at)} IST</p>}
     {!!items.length && <>
-      <div className="notice small">{items.length} issues · {items.filter(unsupported).length} without a matching supporting passage</div>
+      <div className="notice small">{items.length} {items.length === 1 ? 'issue' : 'issues'} · {items.filter(unsupported).length} without a matching supporting passage</div>
       <input type="search" className="input" aria-label="Filter hearing plan" placeholder="Find a witness, issue or phrase" value={filter} onChange={e => setFilter(e.target.value)} />
       {!rows.length && <p>No matching issue</p>}
     </>}
