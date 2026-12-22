@@ -51,6 +51,22 @@ try {
   const client = await session('ravi.kumar', 375)
   const cid = (await law.api('/cases')).find(c => c.title.includes('Suresh Traders')).id
   const page = law.page
+  await client.post('/cases/board', {}, 403)
+  await page.goto(base + '/lawyer/cases')
+  await page.getByRole('tab', { name: 'Stage board' }).click()
+  await page.getByLabel('Search board').fill('Suresh Traders')
+  const card = page.locator('.board-lane article').filter({ hasText: 'Suresh Traders' })
+  await button(card, 'Follow up').waitFor()
+  await fits(page, 'board')
+  await page.setViewportSize({ width: 360, height: 800 })
+  await fits(page, 'mobile-board')
+  await page.setViewportSize({ width: 1320, height: 900 })
+  await button(card, 'Next stage').click()
+  await button(page, 'Update & notify client').waitFor()
+  await page.keyboard.press('Escape')
+  await button(card, 'Follow up').click()
+  await page.getByLabel('Task title').waitFor()
+  await page.keyboard.press('Escape')
   const citation = `Test source ${token}`
   const pub = { kind: 'judgment', citation, title: 'Fictional test material', as_of: '2025-01-12',
     jurisdiction: 'Test', body: 'This record is for checking the exact phrase in the test.', source_url: 'https://example.org/test' }

@@ -278,3 +278,32 @@ async def test_hearing_plan_conflicts_and_source_verification(matter, monkeypatc
     refreshed = proof.Plan(items=[item, {"issue": "Second issue"}], revision=1)
     assert (await proof.save(case.id, refreshed, lawyer, db))["revision"] == 2
     assert (await proof.save(case.id, proof.Plan(items=[], revision=2), lawyer, db))["revision"] == 3
+
+
+async def test_stage_board_activity_scoping_and_retry(matter, monkeypatch):
+    from datetime import timedelta
+    from app.core.timeutil import now_utc
+    from app.modules.cases import board
+
+    async def flush(session):
+        await session.flush()
+
+    monkeypatch.setattr(board, "commit", flush)
+    db, lawyer, client, case = matter
+    case.stage = "consultation"
+    case.updated_at = now_utc() - timedelta(days=32)
+    await db.flush()
+    filters = board.Board(query="Test matter", quiet_days=30, mine=True)
+    result = await board.board(filters, lawyer, db)
+    assert len(result["items"]) == 1 and result["items"][0]["next"]["key"] == "review"
+    assert not (await board.board(filters, Principal(lawyer.user, uuid.uuid4()), db))["items"]
+    await service.add_task(db, lawyer, case, TaskCreate(title="Confirm next steps", due_at=now_utc()-timedelta(days=1)))
+    await db.flush()
+    assert not (await board.board(filters, lawyer, db))["items"]
+    info = (await board.board(board.Board(), lawyer, db))["items"][0]
+    assert info["open_tasks"] == info["overdue"] == 1
+    step = board.Advance(current="consultation", target="review")
+    assert (await board.advance(case.id, step, lawyer, db))["stage"] == "review"
+    with pytest.raises(AppError) as conflict:
+        await board.advance(case.id, step, lawyer, db)
+    assert conflict.value.status_code == 409

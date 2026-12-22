@@ -1,0 +1,12 @@
+.case-board, .board-lanes { min-width: 0; max-width: 100%; }
+.case-board .select { width: auto; max-width: 100%; }
+.case-board .input-icon { min-width: min(230px, 100%); }
+.board-lanes { display: flex; align-items: flex-start; gap: 16px; overflow-x: auto; scroll-snap-type: x proximity; padding: 2px 0 16px; }
+.board-lane { flex: 1 0 min(315px, 92%); max-width: 420px; border-radius: 16px; background: var(--bg-soft); padding: 12px; scroll-snap-align: start; overflow-wrap: anywhere; }
+.board-lane > header { padding: 4px 6px; }
+.board-title { font-weight: 600; color: inherit; line-height: 1.45; }
+.board-title:hover { text-decoration: underline; }
+@media (max-width: 600px) {
+  .case-board .select { width: 100%; }
+  .board-lane .card { padding: 14px; }
+}

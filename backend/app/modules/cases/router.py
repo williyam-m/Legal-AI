@@ -9,7 +9,7 @@ from fastapi.responses import Response
 from app.core.database import commit
 from app.core.deps import DB, CurrentUser, LawyerUser
 from app.core.timeutil import ensure_aware
-from app.modules.cases import billing, court_records, screening, service, workspace
+from app.modules.cases import billing, board, court_records, screening, service, workspace
 from app.modules.cases.schemas import (
     CaseCreate,
     CaseUpdate,
@@ -24,6 +24,7 @@ from app.modules.memory import service as memory
 router = APIRouter(tags=["cases"])
 router.include_router(court_records.router)
 router.include_router(billing.router)
+router.include_router(board.router)
 
 
 @router.get("/cases")
