@@ -8,10 +8,8 @@ from fastapi.responses import Response
 
 from app.core.database import commit
 from app.core.deps import DB, CurrentUser, LawyerUser
-from app.core.errors import not_found
 from app.core.timeutil import ensure_aware
-from app.modules.cases import service
-from app.modules.cases.models import CaseTask
+from app.modules.cases import service, workspace
 from app.modules.cases.schemas import (
     CaseCreate,
     CaseUpdate,
@@ -130,6 +128,24 @@ async def delete_hearing(hearing_id: uuid.UUID, principal: LawyerUser, db: DB) -
 
 
 # ---------------------------------------------------------------- tasks
+@router.post("/tasks/cases")
+async def task_cases(body: workspace.CaseLookup, principal: LawyerUser, db: DB) -> dict:
+    return await workspace.task_cases(db, principal, body)
+
+
+@router.post("/tasks/search")
+async def search_tasks(body: workspace.TaskSearch, principal: CurrentUser, db: DB) -> dict:
+    # Keep potentially sensitive client names and query terms out of access log URLs.
+    return await workspace.search_tasks(db, principal, body)
+
+
+@router.get("/tasks/hearings")
+async def hearing_preparation(
+    principal: CurrentUser, db: DB, page: int = Query(1, ge=1, le=100000), limit: int = Query(12, ge=1, le=50),
+) -> dict:
+    return await workspace.hearing_preparation(db, principal, page, limit)
+
+
 @router.get("/tasks")
 async def tasks(
     principal: CurrentUser, db: DB, status: str | None = Query(default=None, max_length=16),
@@ -162,9 +178,6 @@ async def update_task(task_id: uuid.UUID, body: TaskUpdate, principal: CurrentUs
 
 @router.delete("/tasks/{task_id}", status_code=204)
 async def delete_task(task_id: uuid.UUID, principal: LawyerUser, db: DB) -> Response:
-    task = await db.get(CaseTask, task_id)
-    if task is None or task.tenant_id != principal.tenant_id:
-        raise not_found("Task")
     await service.update_task(db, principal, task_id, TaskUpdate(status="cancelled"))
     await commit(db)
     return Response(status_code=204)

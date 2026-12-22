@@ -116,6 +116,8 @@ class CaseCreate(_CaseFields):
         elif self.stage not in keys:
             raise ValueError("Choose a valid stage for this case type")
         self.title = " ".join(self.title.split())
+        if len(self.title) < 3:
+            raise ValueError("Enter a case title of at least three characters.")
         return self
 
 
@@ -158,12 +160,19 @@ class HearingUpdate(BaseModel):
     next_date: datetime | None = None
     next_purpose: str | None = Field(default=None, max_length=200)
 
-    @model_validator(mode="after")
-    def _times(self) -> "HearingUpdate":
-        self.starts_at = ensure_aware(self.starts_at)
-        self.ends_at = ensure_aware(self.ends_at)
-        self.next_date = ensure_aware(self.next_date)
-        return self
+    @field_validator("starts_at", "ends_at", "next_date")
+    @classmethod
+    def _times(cls, value: datetime | None) -> datetime | None:
+        return ensure_aware(value)
+
+
+def _task_title(value: str | None) -> str | None:
+    if value is None:
+        return None
+    title = " ".join(value.split())
+    if len(title) < 2:
+        raise ValueError("Enter a task title of at least two characters.")
+    return title
 
 
 class TaskCreate(BaseModel):
@@ -175,23 +184,21 @@ class TaskCreate(BaseModel):
     priority: Literal["normal", "high"] = "normal"
     client_id: uuid.UUID | None = None
 
-    @model_validator(mode="after")
-    def _due(self) -> "TaskCreate":
-        self.due_at = ensure_aware(self.due_at)
-        return self
+    _title = field_validator("title")(_task_title)
+    _due = field_validator("due_at")(ensure_aware)
 
 
 class TaskUpdate(BaseModel):
+    model_config = {"extra": "forbid"}
+
     title: str | None = Field(default=None, min_length=2, max_length=200)
     description: str | None = Field(default=None, max_length=4000)
     due_at: datetime | None = None
     priority: Literal["normal", "high"] | None = None
     status: Literal["open", "done", "cancelled"] | None = None
 
-    @model_validator(mode="after")
-    def _due(self) -> "TaskUpdate":
-        self.due_at = ensure_aware(self.due_at)
-        return self
+    _title = field_validator("title")(_task_title)
+    _due = field_validator("due_at")(ensure_aware)
 
 
 class NoteCreate(BaseModel):

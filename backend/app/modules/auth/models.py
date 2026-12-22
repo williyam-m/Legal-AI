@@ -6,6 +6,7 @@ from datetime import datetime
 from sqlalchemy import Boolean, ForeignKey, String, func
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.core.config import settings
 from app.core.database import Base, CreatedAt, UUIDPk
 
 
@@ -25,6 +26,11 @@ class User(UUIDPk, CreatedAt, Base):
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     last_seen_at: Mapped[datetime | None]
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+    @property
+    def can_sign_in(self) -> bool:
+        # Switching off seeding alone does not disable previously seeded accounts.
+        return self.is_active and (not self.is_demo or settings.demo_mode)
 
 
 class RefreshToken(UUIDPk, CreatedAt, Base):

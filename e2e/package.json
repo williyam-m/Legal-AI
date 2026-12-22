@@ -6,7 +6,10 @@
     "pages": "node walk.mjs",
     "overflow": "node overflow.mjs",
     "live": "node live.mjs",
-    "motion": "node motion.mjs"
+    "motion": "node motion.mjs",
+    "tasks": "node tasks.mjs",
+    "session": "node session.mjs",
+    "early-access": "node early-access.mjs"
   },
   "dependencies": { "playwright": "1.65.1" }
 }

@@ -28,6 +28,7 @@ const SETTLED = 0.0004
 
 const entries = new Set()
 let frame = 0
+let previousTime = null
 let listening = false
 const reduced = () => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -50,21 +51,27 @@ function apply(entry, p) {
   if (entry.onUpdate) entry.onUpdate(p)
 }
 
-function tick() {
+function tick(now) {
   frame = 0
   const vh = window.innerHeight
   const instant = reduced()
+  // Match the 60 Hz response even when WebGL frames are slow or the display is 120 Hz.
+  const elapsed = previousTime == null ? 1000 / 60 : Math.max(0, now - previousTime)
+  const weight = 1 - (1 - SMOOTHING) ** (elapsed * 60 / 1000)
   let moving = false
+  // Read every bounding box before writing CSS variables to avoid forced layout per element.
+  for (const entry of entries) entry.goal = target(entry, vh)
   for (const entry of entries) {
-    const goal = target(entry, vh)
+    const goal = entry.goal
     const diff = goal - entry.p
     if (Math.abs(diff) < SETTLED || instant) {
       if (entry.p !== goal) apply(entry, goal)
       continue
     }
-    apply(entry, entry.p + diff * SMOOTHING)
+    apply(entry, entry.p + diff * weight)
     moving = true
   }
+  previousTime = moving ? now : null
   if (moving) frame = requestAnimationFrame(tick)
 }
 
@@ -81,6 +88,7 @@ function unlisten() {
   if (!listening || entries.size) return
   listening = false
   cancelAnimationFrame(frame)
+  previousTime = null
   frame = 0
   window.removeEventListener('scroll', request)
   window.removeEventListener('resize', request)

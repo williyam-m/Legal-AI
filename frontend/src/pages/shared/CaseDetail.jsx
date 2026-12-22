@@ -1,24 +1,27 @@
 import { useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import {
-  ArrowLeft, Bot, Brain, Check, CheckCircle2, Circle, Clock, FileText, Gavel, ListChecks, MessageSquare, NotebookPen,
+  ArrowLeft, Bot, Brain, Check, Clock, Gavel, ListChecks, MessageSquare, NotebookPen,
   Plus, RefreshCw, Search, Sparkles, Trash2,
 } from 'lucide-react'
 import { AskInput, AskThread, useAsk } from '../../components/AIChatBar'
 import { DocumentList, UploadZone } from '../../components/Documents'
+import { TaskList, TaskModal } from '../../components/TaskTools'
 import { DictateButton, ListenButton } from '../../components/Voice'
 import { Confirm, Empty, ErrorState, Field, Modal, PageLoader, ProgressBar, Segmented, Tabs, useToast } from '../../components/ui'
 import { api } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
-import { fmtDate, fmtDateTime, fromInputs, timeAgo, toInputs, untilText } from '../../lib/format'
+import { dayKey, fmtDate, fmtDateTime, fromInputs, timeAgo, toInputs, untilText } from '../../lib/format'
 import { useApi, useCatalog } from '../../lib/hooks'
 import { useEvent } from '../../lib/realtime'
 
 /* ---------------------------------------------------------------- forms */
-function HearingModal({ caseId, hearing, onClose, onSaved }) {
+function HearingModal({ caseId, hearing, suggestion, onClose, onSaved }) {
   const toast = useToast()
   const editing = !!hearing
-  const init = hearing ? toInputs(hearing.starts_at) : { date: toInputs(new Date(Date.now() + 7 * 86400000)).date, time: '10:30' }
+  const init = hearing ? toInputs(hearing.starts_at)
+    : suggestion ? { date: suggestion.date, time: '' }
+    : { date: toInputs(new Date(Date.now() + 7 * 86400000)).date, time: '10:30' }
   const [f, setF] = useState({
     date: init.date, time: init.time, purpose: hearing?.purpose || '', court_hall: hearing?.court_hall || '',
     court_name: hearing?.court_name || '', judge: hearing?.judge || '', client_must_attend: hearing?.client_must_attend ?? true,
@@ -26,22 +29,28 @@ function HearingModal({ caseId, hearing, onClose, onSaved }) {
   })
   const [busy, setBusy] = useState(false)
   const set = (p) => setF((x) => ({ ...x, ...p }))
+  const missingTime = (f.status === 'scheduled' && (!f.date || !f.time)) || (f.next_date && !f.next_time)
   const save = async () => {
+    if (busy || missingTime) return
     setBusy(true)
     try {
       if (editing) {
         const body = { purpose: f.purpose, court_hall: f.court_hall || null, court_name: f.court_name || null, judge: f.judge || null, client_must_attend: f.client_must_attend, status: f.status, outcome_notes: f.outcome_notes || null }
         if (f.status === 'scheduled') body.starts_at = fromInputs(f.date, f.time)
-        if (f.next_date) { body.next_date = fromInputs(f.next_date, f.next_time); body.next_purpose = f.next_purpose || null }
+        if (['completed', 'adjourned'].includes(f.status) && f.next_date) { body.next_date = fromInputs(f.next_date, f.next_time); body.next_purpose = f.next_purpose || null }
         await api(`/hearings/${hearing.id}`, { method: 'PATCH', body })
       } else {
         await api(`/cases/${caseId}/hearings`, { method: 'POST', body: { starts_at: fromInputs(f.date, f.time), purpose: f.purpose, court_hall: f.court_hall || null, court_name: f.court_name || null, judge: f.judge || null, client_must_attend: f.client_must_attend } })
       }
-      toast(editing ? 'Hearing updated' : 'Hearing added - your client will be reminded'); onSaved(); onClose()
+      toast(editing ? 'Hearing updated' : 'Hearing added to the calendar'); onSaved(); onClose()
     } catch (e) { toast(e.message, { error: true }) } finally { setBusy(false) }
   }
   return (
-    <Modal title={editing ? 'Update hearing' : 'Add a hearing'} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn btn-primary" disabled={busy} onClick={save}>{busy && <span className="spinner" />}Save</button></>}>
+    <Modal title={editing ? 'Update hearing' : suggestion ? 'Review hearing date' : 'Add a hearing'} onClose={busy ? undefined : onClose} footer={<><button className="btn" disabled={busy} onClick={onClose}>Cancel</button><button className="btn btn-primary" disabled={busy || !!missingTime} onClick={save}>{busy && <span className="spinner" />}Save</button></>}>
+      {suggestion && <div className="notice col">
+        <span>Check the extracted date against the original and enter the hearing time in IST. Saving will notify the client.</span>
+        <a className="link" href={suggestion.doc.url} target="_blank" rel="noreferrer">Open {suggestion.doc.name}</a>
+      </div>}
       {editing && (
         <Field label="What happened?">
           <Segmented value={f.status} onChange={(status) => set({ status })} options={[{ value: 'scheduled', label: 'Scheduled' }, { value: 'completed', label: 'Heard' }, { value: 'adjourned', label: 'Adjourned' }, { value: 'cancelled', label: 'Cancelled' }]} />
@@ -50,7 +59,7 @@ function HearingModal({ caseId, hearing, onClose, onSaved }) {
       {(!editing || f.status === 'scheduled') && (
         <div className="grid-2">
           <Field label="Date"><input className="input" type="date" value={f.date} onChange={(e) => set({ date: e.target.value })} /></Field>
-          <Field label="Time"><input className="input" type="time" value={f.time} onChange={(e) => set({ time: e.target.value })} /></Field>
+          <Field label="Time (IST)"><input className="input" type="time" value={f.time} onChange={(e) => set({ time: e.target.value })} /></Field>
         </div>
       )}
       <Field label="Purpose"><input className="input" placeholder="e.g. Evidence of complainant, Arguments, Counter filing" value={f.purpose} onChange={(e) => set({ purpose: e.target.value })} /></Field>
@@ -70,39 +79,13 @@ function HearingModal({ caseId, hearing, onClose, onSaved }) {
               <b className="small">Next date of hearing</b>
               <div className="grid-2">
                 <Field label="Date"><input className="input" type="date" value={f.next_date} onChange={(e) => set({ next_date: e.target.value })} /></Field>
-                <Field label="Time"><input className="input" type="time" value={f.next_time} onChange={(e) => set({ next_time: e.target.value })} /></Field>
+                <Field label="Time (IST)"><input className="input" type="time" value={f.next_time} onChange={(e) => set({ next_time: e.target.value })} /></Field>
               </div>
               <Field label="Listed for"><input className="input" value={f.next_purpose} onChange={(e) => set({ next_purpose: e.target.value })} /></Field>
             </div>
           )}
         </>
       )}
-    </Modal>
-  )
-}
-
-function TaskModal({ caseId, onClose, onSaved }) {
-  const toast = useToast()
-  const [f, setF] = useState({ title: '', description: '', kind: 'document', assignee: 'client', due: '', priority: 'normal' })
-  const [busy, setBusy] = useState(false)
-  const save = async () => {
-    setBusy(true)
-    try {
-      await api(`/cases/${caseId}/tasks`, { method: 'POST', body: { title: f.title, description: f.description, kind: f.kind, assignee: f.assignee, priority: f.priority, due_at: f.due ? fromInputs(f.due, '18:00') : null } })
-      toast(f.assignee === 'client' ? 'Request sent to your client' : 'Task added'); onSaved(); onClose()
-    } catch (e) { toast(e.message, { error: true }) } finally { setBusy(false) }
-  }
-  return (
-    <Modal title="Add a task" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn btn-primary" disabled={busy || f.title.trim().length < 2} onClick={save}>Save</button></>}>
-      <Field label="Who does it?"><Segmented value={f.assignee} onChange={(assignee) => setF({ ...f, assignee, kind: assignee === 'client' ? 'document' : 'filing' })} options={[{ value: 'client', label: 'Client' }, { value: 'lawyer', label: 'Me' }]} /></Field>
-      <Field label={f.assignee === 'client' ? 'What do you need from the client?' : 'Task'}><input className="input" placeholder={f.assignee === 'client' ? 'e.g. Copy of the rental agreement' : 'e.g. File vakalatnama'} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /></Field>
-      <Field label="Details (optional)"><textarea className="textarea" rows={3} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
-      <div className="grid-3">
-        <Field label="Type"><select className="select" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>{[['document', 'Document'], ['filing', 'Filing'], ['payment', 'Payment'], ['callback', 'Call back'], ['other', 'Other']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
-        <Field label="Due by"><input className="input" type="date" value={f.due} onChange={(e) => setF({ ...f, due: e.target.value })} /></Field>
-        <Field label="Priority"><select className="select" value={f.priority} onChange={(e) => setF({ ...f, priority: e.target.value })}><option value="normal">Normal</option><option value="high">High</option></select></Field>
-      </div>
-      {f.assignee === 'client' && <p className="tiny muted">Your client is notified now, and your assistant follows up based on your reminder settings.</p>}
     </Modal>
   )
 }
@@ -202,52 +185,6 @@ function Hearings({ c, isLawyer, onChanged }) {
       </div>
       {edit && <HearingModal caseId={c.id} hearing={edit} onClose={() => setEdit(null)} onSaved={onChanged} />}
     </>
-  )
-}
-
-function Tasks({ c, isLawyer, onChanged }) {
-  const toast = useToast()
-  const toggle = async (t) => {
-    try { await api(`/tasks/${t.id}`, { method: 'PATCH', body: { status: t.status === 'done' ? 'open' : 'done' } }); onChanged() } catch (e) { toast(e.message, { error: true }) }
-  }
-  const tasks = c.tasks
-  if (!tasks.length) return <Empty icon={ListChecks} title="Nothing to do">{isLawyer ? 'Ask your client for documents or add your own to-dos.' : 'Your lawyer will add anything they need from you here.'}</Empty>
-  return (
-    <div className="list">
-      {tasks.map((t) => (
-        <div key={t.id} className="list-item">
-          <button className="btn btn-ghost btn-icon btn-sm" onClick={() => toggle(t)} aria-label={t.status === 'done' ? 'Mark as not done' : 'Mark as done'}>
-            {t.status === 'done' ? <CheckCircle2 /> : <Circle />}
-          </button>
-          <div className="grow">
-            <div className="row wrap gap-4"><b className="grow-text" style={{ textDecoration: t.status === 'done' ? 'line-through' : 'none', opacity: t.status === 'done' ? 0.6 : 1 }}>{t.title}</b>
-              {t.priority === 'high' && <span className="badge">High</span>}
-              {t.created_by_assistant && <span className="badge"><Bot />Assistant</span>}
-            </div>
-            <div className="small muted">{isLawyer && (t.assignee === 'client' ? 'Client · ' : 'You · ')}{t.due_at ? `Due ${fmtDate(t.due_at)}` : 'No due date'}{t.overdue ? ' · Overdue' : ''}{t.description ? ` · ${t.description}` : ''}</div>
-          </div>
-          {!isLawyer && t.status === 'open' && t.kind === 'document' && (
-            <UploadInline caseId={c.id} taskId={t.id} onDone={onChanged} />
-          )}
-        </div>
-      ))}
-    </div>
-  )
-}
-
-function UploadInline({ caseId, taskId, onDone }) {
-  const toast = useToast()
-  const [busy, setBusy] = useState(false)
-  return (
-    <label className="btn btn-sm">
-      {busy ? <span className="spinner" /> : <FileText />}Upload
-      <input type="file" hidden accept=".pdf,.jpg,.jpeg,.png,.webp,.docx" onChange={async (e) => {
-        const file = e.target.files[0]; if (!file) return
-        setBusy(true)
-        const form = new FormData(); form.append('file', file); form.append('case_id', caseId); form.append('task_id', taskId)
-        try { await api('/documents', { method: 'POST', form }); toast('Uploaded - thank you!'); onDone() } catch (err) { toast(err.message, { error: true }) } finally { setBusy(false) }
-      }} />
-    </label>
   )
 }
 
@@ -360,7 +297,7 @@ function CaseAssistant({ caseId, isLawyer, language }) {
       <div className="card-head"><div className="row"><Sparkles size={16} /><h3>Ask about this case</h3></div></div>
       <div className="card-body col gap-12" style={{ maxHeight: 460, overflowY: 'auto' }}>
         <AskThread messages={messages} busy={busy} onPick={ask} language={language}
-          suggestions={isLawyer ? ['Summarise the case so far', 'Prepare me for the next hearing', 'Draft an update for the client'] : ['Explain where my case stands', 'What should I bring to the next hearing?', 'What happens after this stage?']} />
+          suggestions={isLawyer ? ['List the open tasks for this case', 'Summarise the case so far', 'Prepare me for the next hearing', 'Draft an update for the client'] : ['What do I need to do now?', 'Explain where my case stands', 'What should I bring to the next hearing?', 'What happens after this stage?']} />
       </div>
       <div className="card-body" style={{ borderTop: '1px solid var(--line)' }}><AskInput onAsk={ask} busy={busy} onStop={stop} language={language} placeholder="Ask about this case…" /></div>
     </div>
@@ -372,7 +309,10 @@ export default function CaseDetail() {
   const { caseId } = useParams()
   const { user, isLawyer } = useAuth()
   const { data: c, error, loading, reload } = useApi(`/cases/${caseId}`)
-  const [tab, setTab] = useState('overview')
+  const [params, setParams] = useSearchParams()
+  const requestedTab = params.get('tab')
+  const tab = ['hearings', 'tasks', 'documents', 'notes', 'timeline', ...(isLawyer ? ['memory'] : [])].includes(requestedTab) ? requestedTab : 'overview'
+  const setTab = (value) => setParams(value === 'overview' ? {} : { tab: value })
   const [modal, setModal] = useState(null)
   useEvent('case.updated', (e) => { if (e.case_id === caseId) reload() })
   useEvent('task.updated', () => reload())
@@ -383,6 +323,12 @@ export default function CaseDetail() {
   const base = isLawyer ? '/lawyer' : '/client'
   const other = isLawyer ? c.client : c.lawyer
   const openTasks = c.tasks.filter((t) => t.status === 'open').length
+  const date = params.get('hearing')
+  const docId = params.get('document')
+  const source = isLawyer && date && c.documents.find((d) =>
+    (!docId || docId === d.id) && d.fields?.next_dates?.includes(date))
+  const listed = source && c.hearings.some((h) => h.status !== 'cancelled' && dayKey(h.starts_at) === date)
+  const review = source && !listed && date >= dayKey(new Date()) && c.status !== 'closed' && !modal
 
   return (
     <div className="page">
@@ -405,6 +351,11 @@ export default function CaseDetail() {
         </div>
       </div>
 
+      {isLawyer && date && !review && !modal && <div className="notice mb-16">
+        {listed ? 'A hearing is already on file for this date.' : 'This date suggestion is no longer available. Check the case documents.'}
+        <button className="btn btn-sm" onClick={() => setTab(listed ? 'hearings' : 'documents')}>{listed ? 'View hearings' : 'View documents'}</button>
+      </div>}
+      {review && <HearingModal caseId={c.id} suggestion={{ date, doc: source }} onClose={() => setTab('hearings')} onSaved={reload} />}
       <div className="grid-3 mb-16" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
         <div className="stat"><span className="lbl">Stage {c.stage_index} of {c.stage_count}</span><b style={{ fontSize: 17 }}>{c.stage_label}</b><ProgressBar value={c.progress} /></div>
         <div className="stat"><span className="lbl">Next hearing</span>
@@ -450,7 +401,7 @@ export default function CaseDetail() {
           </div>
         )}
         {tab === 'hearings' && <div className="card"><Hearings c={c} isLawyer={isLawyer} onChanged={reload} /></div>}
-        {tab === 'tasks' && <div className="card">{isLawyer && <div className="card-head"><span className="small muted">Client requests are followed up automatically by your assistant.</span><button className="btn btn-sm" onClick={() => setModal('task')}><Plus />Add task</button></div>}<Tasks c={c} isLawyer={isLawyer} onChanged={reload} /></div>}
+        {tab === 'tasks' && <div className="card">{isLawyer && <div className="card-head"><span className="small muted">Clients can see only tasks assigned to them.</span><button className="btn btn-sm" onClick={() => setModal('task')}><Plus />Add task</button></div>}<TaskList tasks={c.tasks} caseTitle={c.title} isLawyer={isLawyer} onChanged={reload} /></div>}
         {tab === 'documents' && <div className="col gap-16"><UploadZone target={{ case_id: c.id }} onUploaded={reload} compact /><div className="card"><DocumentList docs={c.documents} onChanged={reload} showCase={false} /></div></div>}
         {tab === 'notes' && <Notes c={c} isLawyer={isLawyer} onChanged={reload} />}
         {tab === 'timeline' && <div className="card card-pad"><Timeline caseId={c.id} /></div>}
@@ -458,7 +409,7 @@ export default function CaseDetail() {
       </div>
 
       {modal === 'hearing' && <HearingModal caseId={c.id} onClose={() => setModal(null)} onSaved={reload} />}
-      {modal === 'task' && <TaskModal caseId={c.id} onClose={() => setModal(null)} onSaved={reload} />}
+      {modal === 'task' && <TaskModal caseId={c.id} caseTitle={c.title} hearing={c.next_hearing} onClose={() => setModal(null)} onSaved={reload} />}
       {modal === 'edit' && <EditCaseModal c={c} onClose={() => setModal(null)} onSaved={reload} />}
     </div>
   )

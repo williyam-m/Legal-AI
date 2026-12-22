@@ -538,7 +538,7 @@ def _fallback_brief(case: Case, facts: dict[str, Any]) -> dict[str, Any]:
     overdue = [t for t in tasks if t.due_at and t.due_at < now_utc()]
     if overdue:
         risks.append(f"{len(overdue)} overdue task(s): " + ", ".join(t.title for t in overdue[:3]))
-    if nh and facts["client_tasks"] and nh.starts_at - now_utc() < timedelta(days=3):
+    if nh and any(t.kind == "document" for t in facts["client_tasks"]) and nh.starts_at - now_utc() < timedelta(days=3):
         risks.append("Client documents are still pending and the next hearing is within 3 days")
     return {
         "summary": summary, "client_summary": client_summary, "key_facts": client_key_facts(case),
@@ -599,10 +599,20 @@ async def brief_payload(db: AsyncSession, case: Case, *, for_lawyer: bool) -> di
             "summary": brief.summary, "client_summary": brief.client_summary, "key_facts": brief.key_facts,
             "next_steps": brief.next_steps, "risks": brief.risks, "updated_at": brief.updated_at,
         }
-    _, _, facts = await _brief_material(db, case)
+    # Apply visibility before limiting. Internal tasks must never crowd out a client's next steps.
+    next_hearing = await db.scalar(
+        select(Hearing).where(Hearing.case_id == case.id, Hearing.status == "scheduled",
+                              Hearing.starts_at >= now_utc() - timedelta(hours=2))
+        .order_by(Hearing.starts_at, Hearing.id).limit(1)
+    )
+    client_tasks = (await db.scalars(
+        select(CaseTask).where(CaseTask.case_id == case.id, CaseTask.client_id == case.client_id,
+                               CaseTask.status == "open", CaseTask.assignee == "client")
+        .order_by(CaseTask.due_at.asc().nulls_last(), CaseTask.id).limit(4)
+    )).all()
     return {
         "summary": brief.client_summary, "client_summary": brief.client_summary,
         "key_facts": client_key_facts(case),
-        "next_steps": client_next_steps(facts["next_hearing"], facts["client_tasks"]),
+        "next_steps": client_next_steps(next_hearing, list(client_tasks)),
         "risks": [], "updated_at": brief.updated_at,
     }

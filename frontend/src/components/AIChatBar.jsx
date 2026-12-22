@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { ArrowUp, BookOpen, RotateCcw, Sparkles, Square, X } from 'lucide-react'
+import { ArrowUp, BookOpen, ListChecks, RotateCcw, Sparkles, Square, X } from 'lucide-react'
 import { api, readNdjson } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { DictateButton, ListenButton } from './Voice'
@@ -9,17 +9,19 @@ import { Markdown } from './ui'
 const LAWYER_SUGGESTIONS = [
   "What's on my schedule this week?",
   'Which tasks are overdue?',
+  'What is due today?',
   'What changed from CrPC 438 to the new law?',
   'Draft a short message to a client about an adjourned hearing',
 ]
 const CLIENT_SUGGESTIONS = [
+  'Show my open tasks',
   'How does a cheque bounce case work?',
   'What should I carry to a court hearing?',
   'What are my rights if the police arrest someone?',
   'How long does a mutual consent divorce take?',
 ]
 const CASE_SUGGESTIONS = {
-  lawyer: ['Summarise this case for me', 'What should I prepare for the next hearing?', 'List the documents we still need'],
+  lawyer: ['List the open tasks for this case', 'Summarise this case for me', 'What should I prepare for the next hearing?', 'List the documents we still need'],
   client: ['Explain where my case stands', 'What happens at the next stage?', 'What do I need to do now?'],
 }
 
@@ -29,16 +31,26 @@ export function useAsk({ caseId } = {}) {
   const [busy, setBusy] = useState(false)
   const ctrl = useRef(null)
 
+  useEffect(() => () => { ctrl.current?.abort(); ctrl.current = null }, [])
   const ask = async (question) => {
     const q = question.trim()
     if (!q || busy) return
     const history = messages.filter((m) => m.text).map((m) => [m.role, m.text]).slice(-8)
     setMessages((xs) => [...xs, { role: 'user', text: q }, { role: 'assistant', text: '', sources: [], pending: true }])
     setBusy(true)
-    ctrl.current = new AbortController()
-    const update = (fn) => setMessages((xs) => { const copy = xs.slice(); copy[copy.length - 1] = fn(copy[copy.length - 1]); return copy })
+    const request = new AbortController()
+    ctrl.current = request
+    const update = (fn) => {
+      if (ctrl.current !== request) return
+      setMessages((xs) => {
+        if (!xs.length) return xs
+        const copy = xs.slice()
+        copy[copy.length - 1] = fn(copy[copy.length - 1])
+        return copy
+      })
+    }
     try {
-      const res = await api('/assistant/ask', { method: 'POST', body: { question: q, case_id: caseId || null, history }, raw: true, signal: ctrl.current.signal })
+      const res = await api('/assistant/ask', { method: 'POST', body: { question: q, case_id: caseId || null, history }, raw: true, signal: request.signal })
       await readNdjson(res, (ev) => {
         if (ev.type === 'sources') update((m) => ({ ...m, sources: ev.sources }))
         else if (ev.type === 'delta') update((m) => ({ ...m, text: m.text + ev.text }))
@@ -47,15 +59,18 @@ export function useAsk({ caseId } = {}) {
       if (e.name !== 'AbortError') update((m) => ({ ...m, text: m.text || e.message, error: true }))
     } finally {
       update((m) => ({ ...m, pending: false }))
-      setBusy(false)
+      if (ctrl.current === request) { ctrl.current = null; setBusy(false) }
     }
   }
   const stop = () => ctrl.current?.abort()
-  const reset = () => { stop(); setMessages([]) }
+  const reset = () => { stop(); ctrl.current = null; setBusy(false); setMessages([]) }
   return { messages, busy, ask, stop, reset }
 }
 
-export function AskThread({ messages, busy, suggestions, onPick, language }) {
+export function AskThread({ messages, busy, suggestions, onPick, language, onNavigate }) {
+  const { isLawyer } = useAuth()
+  const caseId = caseIdFromPath(useLocation().pathname)
+  const base = isLawyer ? '/lawyer' : '/client'
   const end = useRef(null)
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }) }, [messages])
   if (!messages.length) {
@@ -73,11 +88,19 @@ export function AskThread({ messages, busy, suggestions, onPick, language }) {
           ? <div key={i} className="ai-msg user">{m.text}</div>
           : (
             <div key={i} className="ai-msg bot">
-              {m.text ? <Markdown text={m.text} compact /> : <div className="typing"><span /><span /><span /></div>}
+              {m.text ? (m.sources?.[0]?.kind === 'tasks'
+                ? <div className="prewrap">{m.text}</div>
+                : <Markdown text={m.text} compact />)
+                : m.pending ? <div className="typing"><span /><span /><span /></div> : <span className="muted">Response stopped</span>}
               {!m.pending && m.text && (
                 <div className="row wrap mt-8 gap-4">
                   <ListenButton text={m.text} language={language} />
-                  {m.sources?.map((s) => (
+                  {m.sources?.map((s) => s.kind === 'tasks' ? (
+                    <Link key="tasks" onClick={onNavigate} className="badge"
+                      to={caseId ? base + '/cases/' + caseId + '?tab=tasks' : base + '/tasks?view=' + s.view}>
+                      <ListChecks />{s.title}
+                    </Link>
+                  ) : (
                     <Link key={s.slug} to={`/guides/${s.slug}`} className="badge"><BookOpen />{s.title}</Link>
                   ))}
                 </div>
@@ -161,7 +184,7 @@ export default function AIChatBar() {
         <button className="btn btn-ghost btn-icon btn-sm" onClick={() => setOpen(false)} aria-label="Close"><X /></button>
       </div>
       <div className="ai-body">
-        <AskThread messages={messages} busy={busy} suggestions={suggestions} onPick={ask} language={language} />
+        <AskThread messages={messages} busy={busy} suggestions={suggestions} onNavigate={() => setOpen(false)} onPick={ask} language={language} />
       </div>
       <div className="ai-foot">
         <AskInput onAsk={ask} busy={busy} onStop={stop} language={language} autoFocus

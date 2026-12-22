@@ -4,6 +4,7 @@ import { chromium } from 'playwright'
 
 const BASE = process.env.BASE || 'http://localhost:5181'
 const problems = []
+const relayOnly = process.env.RELAY_ONLY === '1'
 const ok = (m) => console.log('ok   ', m)
 const fail = (m) => { problems.push(m); console.log('FAIL ', m) }
 
@@ -14,6 +15,30 @@ const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream',
 async function session(email) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 820 }, permissions: ['microphone', 'camera'] })
   const page = await ctx.newPage()
+  // Keep a small failure trace without recording SDP, ICE addresses, media or client content.
+  await page.addInitScript((forceRelay) => {
+    window.callStates = []
+    const NativePeer = window.RTCPeerConnection
+    window.RTCPeerConnection = class extends NativePeer {
+      constructor(config) {
+        super(forceRelay ? { ...config, iceTransportPolicy: 'relay' } : config)
+        if (forceRelay) window.currentPeer = this
+        const trace = []
+        window.callStates.push(trace)
+        for (const [event, prop] of [['iceconnectionstatechange', 'iceConnectionState'], ['signalingstatechange', 'signalingState'], ['connectionstatechange', 'connectionState']]) {
+          this.addEventListener(event, () => trace.push(prop + '=' + this[prop]))
+        }
+        this.addEventListener('icecandidate', (event) => { if (event.candidate) trace.push('local=' + event.candidate.type) })
+      }
+      async addIceCandidate(candidate) {
+        const trace = window.callStates.at(-1)
+        try {
+          await super.addIceCandidate(candidate)
+          trace.push('received candidate')
+        } catch (err) { trace.push(err.name); throw err }
+      }
+    }
+  }, relayOnly)
   page.on('pageerror', (e) => fail(`[${email}] pageerror ${e.message}`))
   page.on('console', (m) => { if (m.type() === 'error') console.log(`[${email}] console: ${m.text().slice(0, 300)}`) })
   await page.goto(`${BASE}/signin`)
@@ -22,6 +47,18 @@ async function session(email) {
   await page.click('button:has-text("Sign in")')
   await page.waitForURL(/\/(lawyer|client)/)
   return page
+}
+
+async function verifyRelay(page, media) {
+  if (!relayOnly) return
+  const relayed = await page.evaluate(async () => {
+    const report = await window.currentPeer.getStats()
+    const transport = [...report.values()].find((v) => v.type === 'transport' && v.selectedCandidatePairId)
+    const pair = report.get(transport?.selectedCandidatePairId)
+    return report.get(pair?.localCandidateId)?.candidateType === 'relay'
+  })
+  if (!relayed) throw new Error(media + ' did not use a TURN relay')
+  ok(media + ' used the TURN relay')
 }
 
 try {
@@ -45,9 +82,13 @@ try {
   await lawyer.waitForSelector('.incoming-card', { timeout: 15000 }).then(() => ok('incoming call shown')).catch(() => fail('no incoming call'))
   await lawyer.click('.incoming-card button:has-text("Answer")')
   const live = async (p) => p.waitForFunction(() => /\d+:\d\d/.test(document.querySelector('.call-overlay .state')?.textContent || ''), null, { timeout: 30000 })
-  const callState = async (p) => p.evaluate(() => document.querySelector('.call-overlay .state')?.textContent || document.querySelector('.incoming-card')?.textContent || 'no call ui')
+  const callState = (p) => p.evaluate(() => JSON.stringify({
+    status: document.querySelector('.call-overlay .state')?.textContent || 'no active call',
+    states: window.callStates.at(-1),
+  }))
   await Promise.all([live(client), live(lawyer)]).then(() => ok('peer-to-peer audio connected'))
     .catch(async () => fail(`call did not connect (lawyer: ${await callState(lawyer)} | client: ${await callState(client)})`))
+  await verifyRelay(client, 'Audio')
   await client.waitForTimeout(3000)
   // The thread may also hold voice-note players, so look for the element carrying the call's stream.
   const stats = await lawyer.evaluate(() => [...document.querySelectorAll('audio')].some((a) => a.srcObject && a.srcObject.getAudioTracks().length))
@@ -60,8 +101,9 @@ try {
   await client.waitForSelector('.incoming-card:has-text("video call")', { timeout: 15000 }).then(() => ok('incoming video call shown')).catch(() => fail('no incoming video call'))
   await client.click('.incoming-card button:has-text("Answer")')
   await Promise.all([live(client), live(lawyer)]).then(() => ok('video call connected')).catch(async () => {
-    fail(`video call did not connect (lawyer: ${await callState(lawyer)} | client: ${await callState(client)})`)
+    throw new Error(`Video call did not connect (lawyer: ${await callState(lawyer)} | client: ${await callState(client)})`)
   })
+  await verifyRelay(lawyer, 'Video')
   const remoteVideo = (p) => p.waitForFunction(() => {
     const v = document.querySelector('.call-overlay video.from-peer')
     return v && v.srcObject && v.srcObject.getVideoTracks().some((t) => t.readyState === 'live') && v.videoWidth > 0
@@ -77,7 +119,7 @@ try {
   if (badges.texts.some((t) => /case file/i.test(t))) fail(`call badge still mentions the case file: ${badges.texts}`)
   else if (badges.texts.length === 2 && Math.abs(badges.centers[0] - badges.centers[1]) <= 1) ok(`call badges aligned on one line (${badges.texts.join(' | ')})`)
   else fail(`call badges misaligned ${JSON.stringify(badges)}`)
-  await lawyer.screenshot({ path: new URL('./shots/call-badges.png', import.meta.url).pathname })
+  await lawyer.screenshot({ path: process.env.SHOTS ? process.env.SHOTS + '/call-badges.png' : new URL('./shots/call-badges.png', import.meta.url).pathname })
   // Screen sharing (Chromium's fake capture picks a screen without a prompt)
   await lawyer.click('button[aria-label="Share screen"]')
   await client.waitForSelector('.call-overlay .state:has-text("sharing their screen")', { timeout: 15000 }).then(() => ok('client sees the shared screen')).catch(() => fail('screen share not received'))
@@ -211,3 +253,4 @@ try {
   await browser.close()
 }
 console.log(problems.length ? `\n${problems.length} PROBLEM(S)` : '\nALL LIVE CHECKS PASSED')
+process.exitCode = problems.length ? 1 : 0

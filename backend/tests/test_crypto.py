@@ -88,3 +88,26 @@ def test_blind_index_matches_words_without_revealing_them():
     query = crypto.blind_query("SAIDAPET")
     assert query and query in terms.split()
     assert crypto.blind_query("") is None
+
+
+def test_file_migration_preserves_bytes_and_is_idempotent(monkeypatch, tmp_path):
+    from app.core import storage
+
+    monkeypatch.setattr(settings, "upload_dir", str(tmp_path))
+    original = b"Document" * 1024
+    path = tmp_path / "test.pdf"
+    path.write_bytes(original)
+    assert storage.reencrypt(path.name)
+    assert storage.read_bytes(path.name) == original
+    assert not storage.reencrypt(path.name)
+    monkeypatch.setattr(settings, "encryption_key", "unit-test-key-next")
+    _reset_keys()
+    before = path.read_bytes()
+    with pytest.raises(crypto.DecryptionError):
+        storage.reencrypt(path.name)
+    assert path.read_bytes() == before
+    monkeypatch.setattr(settings, "encryption_previous_keys", "unit-test-key-current")
+    _reset_keys()
+    assert storage.reencrypt(path.name)
+    assert storage.read_bytes(path.name) == original
+    assert not storage.reencrypt(path.name)

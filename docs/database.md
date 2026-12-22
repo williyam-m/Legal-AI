@@ -85,10 +85,14 @@ users ── calendar_connections (Google tokens, feed token)
 | `outreach` | `kind` (hearing_reminder\|appointment_reminder\|deadline_reminder\|document_request\|case_update\|custom), `ref_type`/`ref_id`, `dedupe_key` (unique, idempotent planning), `channel` (call\|message), `scheduled_for`, `status` (scheduled\|in_progress\|completed\|no_answer\|failed\|cancelled\|skipped), `attempts`, `message`, `result`, `call_id`, `created_by` |
 
 ## Encryption at rest
-Columns holding client or case content are stored as AES-256-GCM tokens (`enc1:<key id>:<data>`), so they are `text` in Postgres even where the model holds JSON: `calls.transcript`, `documents.extracted`, `drafts.answers`, `analyses.inputs`/`result`, `case_memories.key_facts`/`next_steps`/`risks` (migration `0004`). Encrypted columns cannot be filtered or sorted in SQL other than `= ''` / `IS NULL`. See *features.md §16*.
+Selected content columns are stored as AES-256-GCM tokens (`enc1:<key id>:<data>`), so they are `text` in Postgres even where the model holds JSON: `calls.transcript`, `documents.extracted`, `drafts.answers`, `analyses.inputs`/`result`, `case_memories.key_facts`/`next_steps`/`risks` (migration `0004`). Encrypted columns cannot be filtered or sorted in SQL other than `= ''` / `IS NULL`. See *features.md §16*.
 
 ## Notable indexes
 `lawyer_profiles(state, district)`, GIN on `practice_areas`; `cases(tenant_id, status)`; `hearings(tenant_id, starts_at)`; `messages(conversation_id, created_at)`; `calendar_events(owner_id, starts_at)` and `(client_id, starts_at)`; `outreach(status, scheduled_for)`; HNSW (`vector_cosine_ops`) on both embedding columns; GIN on both `tsv` columns.
 
 ## Test database
 `infra/postgres/init/01-init.sql` enables `vector` and creates an isolated `legal_ai_test` database on first start.
+
+## Task queries
+
+Migration `0005` adds indexes for `(tenant_id, status, due_at)` and `(client_id, assignee, status, due_at)` on `case_tasks`. Task descriptions use encrypted storage. Titles, dates, statuses, identifiers and priorities remain readable in PostgreSQL. The task workspace restricts records by practice or assigned client before filtering and paging.

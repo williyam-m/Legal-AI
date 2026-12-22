@@ -13,6 +13,7 @@ from app.modules.assistant.service import ACTION_LABELS, get_config, live_status
 from app.modules.calendar import service as calendar
 from app.modules.cases import service as cases
 from app.modules.cases.models import Case, CaseTask
+from app.modules.cases.workspace import task_scope
 from app.modules.chat.service import unread_total
 from app.modules.engagements.models import Engagement
 
@@ -25,13 +26,15 @@ async def dashboard(principal: CurrentUser, db: DB) -> dict:
     today = now_ist().replace(hour=0, minute=0, second=0, microsecond=0)
     week_end = today + timedelta(days=7)
     events = await calendar.list_events(db, principal, today.astimezone(IST), week_end)
-    upcoming = [e for e in events if e["ends_at"] >= now][:8]
-    tasks = await cases.list_tasks(db, principal, status="open", assignee=None, limit=50)
-    my_cases = await cases.list_cases(db, principal, status="active")
+    upcoming = [e for e in events if e["ends_at"] > now]
+    tasks = await cases.list_tasks(db, principal, status="open",
+                                   assignee="lawyer" if principal.is_lawyer else "client", limit=8)
+    my_cases = await cases.list_cases(db, principal, status="active", limit=6)
     data = {
         "today": [e for e in upcoming if e["starts_at"] < today + timedelta(days=1)],
-        "upcoming": upcoming,
-        "cases": my_cases[:6],
+        "upcoming": upcoming[:8],
+        "next_hearing": next((e for e in upcoming if e["kind"] == "hearing"), None),
+        "cases": my_cases,
         "unread_messages": await unread_total(db, principal.id),
     }
     if principal.is_lawyer:
@@ -59,7 +62,7 @@ async def dashboard(principal: CurrentUser, db: DB) -> dict:
                 "hearings_this_week": hearings_week, "overdue_tasks": overdue or 0,
                 "assistant_actions_week": handled or 0, "scheduled_reminders": reminders or 0,
             },
-            "tasks": [t for t in tasks if t["assignee"] == "lawyer"][:8],
+            "tasks": tasks,
             "assistant": {
                 "name": cfg.persona.name, "enabled": cfg.enabled, "status": await live_status(db, principal.id, cfg),
                 "recent": [{"id": a.id, "label": ACTION_LABELS.get(a.action, a.action), "summary": a.summary,
@@ -71,9 +74,13 @@ async def dashboard(principal: CurrentUser, db: DB) -> dict:
             Engagement.client_id == principal.id, Engagement.status == "active"))
         pending = await db.scalar(select(func.count()).select_from(Engagement).where(
             Engagement.client_id == principal.id, Engagement.status == "requested"))
+        open_tasks = await db.scalar(select(func.count()).select_from(CaseTask).where(
+            task_scope(principal), CaseTask.status == "open"))
+        active_cases = await db.scalar(select(func.count()).select_from(Case).where(
+            Case.client_id == principal.id, Case.status != "closed"))
         data.update({
-            "stats": {"active_cases": len(my_cases), "my_lawyers": lawyers or 0, "pending_requests": pending or 0,
-                      "things_to_do": len(tasks)},
-            "tasks": tasks[:8],
+            "stats": {"active_cases": active_cases, "my_lawyers": lawyers or 0, "pending_requests": pending or 0,
+                      "things_to_do": open_tasks},
+            "tasks": tasks,
         })
     return data

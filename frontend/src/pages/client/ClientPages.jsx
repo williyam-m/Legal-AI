@@ -15,7 +15,6 @@ import { Agenda } from '../lawyer/LawyerHome'
 
 export function ClientHome() {
   const { user } = useAuth()
-  const navigate = useNavigate()
   const { data, error, loading, reload } = useApi('/dashboard')
   useEvent('calendar.updated', () => reload())
   useEvent('case.updated', () => reload())
@@ -23,7 +22,7 @@ export function ClientHome() {
   if (loading) return <div className="page"><PageLoader /></div>
   if (error) return <div className="page"><ErrorState error={error} onRetry={reload} /></div>
   const s = data.stats
-  const next = data.upcoming.find((e) => e.kind === 'hearing')
+  const next = data.next_hearing
   return (
     <div className="page">
       <div className="page-head">
@@ -47,7 +46,7 @@ export function ClientHome() {
         <Link to="/client/cases" className="stat stat-link"><span className="lbl">Active cases</span><span className="num">{s.active_cases}</span></Link>
         <Link to="/client/lawyers" className="stat stat-link"><span className="lbl">My lawyers</span><span className="num">{s.my_lawyers}</span></Link>
         <Link to="/client/messages" className="stat stat-link"><span className="lbl">Unread messages</span><span className="num">{data.unread_messages}</span></Link>
-        <div className="stat"><span className="lbl">Things to do</span><span className="num">{s.things_to_do}</span></div>
+        <Link to="/client/tasks" className="stat stat-link"><span className="lbl">Things to do</span><span className="num">{s.things_to_do}</span></Link>
       </div>
       <div className="grid-2 mt-24" style={{ alignItems: 'start' }}>
         <div className="col gap-16">
@@ -64,14 +63,14 @@ export function ClientHome() {
             )}
           </div>
           <div className="card">
-            <div className="card-head"><h3>Your to-do list</h3></div>
+            <div className="card-head"><h3>Your to-do list</h3><Link to="/client/tasks" className="btn btn-ghost btn-sm">All <ArrowRight /></Link></div>
             {data.tasks.length === 0 ? <Empty icon={CheckCircle2} title="Nothing pending">Your lawyer will ask here if they need anything.</Empty> : (
               <div className="list">{data.tasks.map((t) => (
-                <div key={t.id} className="list-item clickable" onClick={() => t.case_id && navigate(`/client/cases/${t.case_id}`)}>
+                <Link key={t.id} className="list-item clickable" to={t.case_id ? `/client/cases/${t.case_id}?tab=tasks` : '/client/tasks'}>
                   <Circle size={16} />
-                  <div className="grow"><b className="small">{t.title}</b><div className="tiny muted">{t.case_title}{t.due_at ? ` · by ${fmtDate(t.due_at)}` : ''}{t.overdue ? ' · overdue' : ''}</div></div>
+                  <div className="grow"><b className="small">{t.title}</b><div className="tiny muted">{t.case_title}{t.due_at ? ` · by ${fmtDateTime(t.due_at)}` : ''}{t.overdue ? ' · overdue' : ''}</div></div>
                   <ArrowRight size={16} className="muted" />
-                </div>
+                </Link>
               ))}</div>
             )}
           </div>

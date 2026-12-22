@@ -53,9 +53,12 @@ def reencrypt(rel_path: str) -> bool:
     target = absolute(rel_path)
     if not target.exists():
         return False
-    raw = target.read_bytes()
-    if not crypto.file_needs_reencrypt(raw):
-        return False
+    with target.open("rb") as handle:
+        # Most uploads already use the current key. Read only the header on startup.
+        head = handle.read(32)
+        if not crypto.file_needs_reencrypt(head):
+            return False
+        raw = head + handle.read()
     tmp = target.with_name(f".{target.name}.tmp")
     tmp.write_bytes(crypto.encrypt_bytes(crypto.decrypt_bytes(raw)))
     tmp.replace(target)

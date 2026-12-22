@@ -77,7 +77,7 @@ async def render_feed(db: AsyncSession, raw: str) -> str | None:
     if conn is None:
         return None
     user = await db.get(User, conn.user_id)
-    if user is None or not user.is_active:
+    if user is None or not user.can_sign_in:
         return None
     since = now_utc() - timedelta(days=60)
     stmt = select(CalendarEvent).where(CalendarEvent.starts_at >= since, CalendarEvent.source != "google")

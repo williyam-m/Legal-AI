@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.jobs import enqueue_after_commit
 from app.core.text import clip, display_name
-from app.core.timeutil import fmt_date, fmt_datetime, fmt_time, now_utc
+from app.core.timeutil import fmt_datetime, fmt_time, now_utc
 from app.modules.assistant.config import AssistantConfig, ReminderRule, load_config
 from app.modules.assistant.models import AssistantSettings, Outreach
 from app.modules.auth.models import User
@@ -85,13 +85,13 @@ def appointment_text(lawyer: User | None, ev: CalendarEvent) -> str:
 
 def task_text(lawyer: User | None, task: CaseTask, case: Case | None, kind: str) -> str:
     about = f" for your case \"{case.title}\"" if case else ""
-    due = f" by {fmt_date(task.due_at)}" if task.due_at else ""
+    due = f" by {fmt_datetime(task.due_at)} IST" if task.due_at else ""
     if kind == "document_request":
         text = f"{lawyer_label(lawyer)} needs a document from you{about}: {task.title}."
         if task.description:
             text += f" {clip(task.description, 240)}"
-        return text + f" Please upload it from your case page{due}."
-    return f"Reminder: \"{task.title}\"{about} is due{due or ' soon'}. You can mark it done from your case page."
+        return text + f" Please upload it from your to-do list{due}."
+    return f"Reminder: \"{task.title}\"{about} is due{due or ' soon'}. You can mark it done from your to-do list."
 
 
 async def compose_message(db: AsyncSession, o: Outreach) -> str | None:

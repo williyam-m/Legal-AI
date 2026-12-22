@@ -17,6 +17,7 @@ from sqlalchemy import Table, text
 
 import app.models  # noqa: F401  (registers every table)
 from app.core import crypto, storage
+from app.core.config import settings
 from app.core.database import Base, SessionLocal, engine
 from app.core.encrypted import EncryptedJSON, EncryptedText
 from app.core.logging import setup_logging
@@ -50,7 +51,7 @@ async def encrypt_fields() -> int:
                 async with SessionLocal() as db:
                     rows = (await db.execute(text(
                         f'SELECT {", ".join(pk)}, "{name}" FROM {table.name} '
-                        f'WHERE "{name}" IS NOT NULL AND "{name}" <> \'\' AND "{name}" NOT LIKE :prefix LIMIT {BATCH}'
+                        f'WHERE "{name}" IS NOT NULL AND "{name}" <> \'\' AND "{name}" NOT LIKE :prefix LIMIT {BATCH} FOR UPDATE'
                     ), {"prefix": prefix})).all()
                     if not rows:
                         break
@@ -58,10 +59,14 @@ async def encrypt_fields() -> int:
                         try:
                             new = _reencrypt(row[-1], is_json)
                         except (crypto.DecryptionError, ValueError):
-                            log.error("cannot re-encrypt %s.%s (unknown key or corrupt); skipping run", table.name, name)
-                            return changed
+                            raise RuntimeError(
+                                f"Cannot migrate {table.name}.{name}. Check ENCRYPTION_PREVIOUS_KEYS and data integrity."
+                            ) from None
                         where = " AND ".join(f"{k} = :pk{i}" for i, k in enumerate(pk))
-                        await db.execute(text(f'UPDATE {table.name} SET "{name}" = :v WHERE {where}'),
+                        # The blind search terms depend on the field secret too. Make the
+                        # rebuild resumable even if the process stops between batches.
+                        reset_index = ", tsv = NULL" if table.name == "memory_items" else ""
+                        await db.execute(text(f'UPDATE {table.name} SET "{name}" = :v{reset_index} WHERE {where}'),
                                          {"v": new, **{f"pk{i}": row[i] for i in range(len(pk))}})
                     await db.commit()
                     changed += len(rows)
@@ -72,7 +77,7 @@ async def build_memory_index() -> int:
     done = 0
     while True:
         async with SessionLocal() as db:
-            rows = (await db.execute(text(f"SELECT id, title, content FROM memory_items WHERE tsv IS NULL LIMIT {BATCH}"))).all()
+            rows = (await db.execute(text(f"SELECT id, title, content FROM memory_items WHERE tsv IS NULL LIMIT {BATCH} FOR UPDATE"))).all()
             if not rows:
                 return done
             for rid, title, content in rows:
@@ -93,16 +98,20 @@ async def encrypt_files() -> int:
         try:
             changed += await asyncio.to_thread(storage.reencrypt, path)
         except (ValueError, OSError, crypto.DecryptionError) as exc:
-            log.warning("could not encrypt a stored file: %s", exc)
+            if settings.is_production:
+                raise RuntimeError("Cannot migrate an upload. Check storage access and previous keys.") from None
+            log.warning("Could not migrate a stored file (%s)", type(exc).__name__)
     return changed
 
 
 async def main() -> None:
     setup_logging()
-    fields = await encrypt_fields()
-    index = await build_memory_index()
-    files = await encrypt_files()
-    await engine.dispose()
+    try:
+        fields = await encrypt_fields()
+        index = await build_memory_index()
+        files = await encrypt_files()
+    finally:
+        await engine.dispose()
     log.info("encryption at rest: %d field(s), %d memory index row(s), %d file(s) updated", fields, index, files)
 
 

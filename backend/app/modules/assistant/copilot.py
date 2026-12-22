@@ -14,9 +14,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai import llm
+from app.core.errors import not_found
 from app.core.text import clip, display_name
 from app.core.timeutil import fmt_datetime, now_ist, now_utc
 from app.modules.cases.models import Case, CaseTask, Hearing
+from app.modules.cases.workspace import TaskSearch, search_tasks
 from app.modules.calendar.models import CalendarEvent
 from app.modules.knowledge import service as knowledge
 from app.modules.india.catalog import LANGUAGES
@@ -76,6 +78,11 @@ async def _case_context(db: AsyncSession, principal: Any, case: Case, question: 
         parts.append("Hearings:\n" + "\n".join(
             f"- {fmt_datetime(h.starts_at)} · {h.purpose} · {h.status}" + (f" · {clip(h.outcome_notes, 160)}" if h.outcome_notes else "")
             for h in hearings))
+    tasks = await search_tasks(db, principal, TaskSearch(case_id=case.id, limit=12))
+    parts.append(f"Open tasks ({tasks['total']} total, up to 12 shown):\n" + "\n".join(
+        f"- {t['title']} ({t['assignee']})" + (f" due {fmt_datetime(t['due_at'])} IST" if t["due_at"] else "")
+        for t in tasks["items"]
+    ))
     items = await memory.search(
         db, tenant_id=case.tenant_id, query=question, case_id=case.id, client_id=case.client_id,
         client_visible=not lawyer_view, limit=6,
@@ -98,6 +105,39 @@ async def resolve_case(db: AsyncSession, principal: Any, case_id: uuid.UUID | No
     return None
 
 
+# Exact quick prompts answer from the current records, even while the model is unavailable.
+_TASK_QUESTIONS = {
+    "which tasks are overdue": "overdue",
+    "what is due today": "today",
+    "show my open tasks": "open",
+    "what do i need to do now": "open",
+    "list the open tasks for this case": "open",
+}
+
+
+async def _task_answer(db: AsyncSession, principal: Any, case: Case | None, view: str):
+    result = await search_tasks(db, principal, TaskSearch(
+        view=view, case_id=case.id if case else None, limit=10,
+    ))
+    total = result["total"]
+    label = {"overdue": "overdue", "today": "due today", "open": "open"}[view]
+    scope = f" for {case.title}" if case else ""
+    lines = [f"{total} task{'s' if total != 1 else ''} {label}{scope} as of {fmt_datetime(result['as_of'])} IST."]
+    for item in result["items"]:
+        due = f"{fmt_datetime(item['due_at'])} IST" if item["due_at"] else "No due date"
+        owner = ("Client" if item["assignee"] == "client" else "Practice") if principal.is_lawyer else ""
+        fields = [item["title"], owner, None if case else item["case_title"], due]
+        lines.append("- " + " · ".join(s for s in fields if s))
+    if total > len(result["items"]):
+        lines.append("Showing the first 10. Open the task list to see the rest.")
+
+    async def stream() -> AsyncIterator[str]:
+        yield "\n".join(lines)
+
+    source = {"kind": "tasks", "title": "Case tasks" if case else "Task list", "view": view}
+    return [source], stream()
+
+
 async def ask(
     db: AsyncSession,
     principal: Any,
@@ -108,10 +148,16 @@ async def ask(
     language: str = "en",
 ) -> tuple[list[dict[str, str]], AsyncIterator[str]]:
     case = await resolve_case(db, principal, case_id)
+    if case_id and case is None:
+        raise not_found("Case")
+    prompt = " ".join(question.casefold().split()).rstrip("?.!")
+    view = _TASK_QUESTIONS.get(prompt)
+    if view and (case or not prompt.endswith("this case")):
+        return await _task_answer(db, principal, case, view)
     context: list[str] = []
     if case is not None:
         context.append(await _case_context(db, principal, case, question))
-    if principal.is_lawyer:
+    elif principal.is_lawyer:
         context.append(await _agenda(db, principal))
     name = display_name(principal.user.full_name, principal.role)
     context.append(f"The user is {name} ({'advocate' if principal.is_lawyer else 'client'}).")

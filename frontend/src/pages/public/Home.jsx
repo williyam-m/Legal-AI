@@ -14,7 +14,7 @@ const TICKER = [
 const FEATURES = [
   [MapPin, 'Lawyers in your district', 'Search any state and district in the country. Filter by area of law, language, experience and fees.'],
   [Briefcase, 'Every stage, explained', 'See each step of your matter - from filing to judgment - with a plain-language note on what happens next.'],
-  [CalendarCheck, 'Never miss a date', 'Hearings and appointments land in your calendar, with reminders by message or a quick phone call.'],
+  [CalendarCheck, 'Prepare for your hearing', 'See when you need to attend, check open tasks and upload requested documents before your hearing.'],
   [MessageSquare, 'Chat, voice notes & video calls', 'Message your lawyer, send a voice note in Tamil or Hindi (written out for you), or call - by voice or video, with screen sharing to go through documents together. Every call is transcribed and saved to your case.'],
   [Users, 'Switch without starting over', 'Move to another lawyer or the support team in the same office - your messages, documents and calls go with you.'],
   [Lock, 'Encrypted & private', 'Messages, documents, voice notes, call transcripts and case notes are encrypted when stored, and calls are encrypted in transit.'],
@@ -48,7 +48,7 @@ export default function Home() {
           <span><Languages />13 Indian languages</span>
           <span><Lock />Encrypted & private</span>
         </>}
-        captions={['Verified advocates', 'Hearing reminders', 'Case updates', 'Answers in your language']}
+        captions={['Advocate profiles', 'Hearing reminders', 'Case updates', 'Answers in your language']}
         outro={<>Balanced, clear and <span className="serif">always on your side.</span></>}
       />
 
@@ -62,7 +62,7 @@ export default function Home() {
           </ScrubHead>
           <div className="video-frame">
             <iframe
-              src="https://www.youtube.com/embed/c4YbWMqTW9o?si=TVLPclR7ClCinL3C"
+              src="https://www.youtube-nocookie.com/embed/c4YbWMqTW9o"
               title="Legal AI product demo"
               loading="lazy"
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"

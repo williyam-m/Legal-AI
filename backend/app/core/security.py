@@ -45,9 +45,8 @@ def _netloc(scheme: str, host: str) -> str | None:
 def origin_allowed(origin: str | None, host: str | None) -> bool:
     """CSRF guard for cookie / WebSocket endpoints.
 
-    Allowed: no ``Origin`` (non-browser clients), a configured origin, or a same-origin
-    request (``Origin`` matches the ``Host`` the request was sent to). Browsers always send
-    the true ``Origin``, so a foreign site can never pass the same-origin test.
+    Accept non-browser clients without Origin and explicitly configured origins.
+    In development also allow same-host requests for localhost and LAN previews.
     """
     if not origin:
         return True
@@ -55,6 +54,8 @@ def origin_allowed(origin: str | None, host: str | None) -> bool:
     allowed = {o.rstrip("/") for o in settings.cors_origin_list} | {settings.public_base_url.rstrip("/")}
     if origin in allowed:
         return True
+    if settings.is_production:
+        return False
     try:
         parts = urlsplit(origin)
     except ValueError:

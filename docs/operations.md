@@ -6,9 +6,11 @@ Created by `./scripts/bootstrap.sh` from `.env.example` with random secrets (nev
 | Variable | Purpose |
 |---|---|
 | `APP_ENV` | `development` or `production` (production enforces strong secrets and secure cookies, hides API docs) |
-| `SECRET_KEY`, `ENCRYPTION_KEY` | Token signing; encryption at rest of all client/case data, files and integration tokens (back this key up - data is unreadable without it) |
+| `SECRET_KEY`, `ENCRYPTION_KEY` | Separate signing and encryption secrets, each at least 32 characters in production. Protect and back up the encryption key separately. |
 | `ENCRYPTION_PREVIOUS_KEYS` | Comma-separated old encryption keys, still readable during a key rotation (empty normally) |
 | `PUBLIC_BASE_URL`, `CORS_ORIGINS`, `COOKIE_SECURE` | Public URL, allowed browser origins, `Secure` cookies (true behind HTTPS) |
+| `FORWARDED_ALLOW_IPS` | Trusted proxy IPs for Uvicorn, default `127.0.0.1`. Supply the actual trusted web proxy address in Docker so API rate limiting sees the original clients. |
+| `RATE_LIMITS_ENABLED` | Defaults to true. Required in production. |
 | `POSTGRES_*`, `REDIS_PASSWORD`, `*_PORT` | Data services (bound to 127.0.0.1) |
 | `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | Any OpenAI-compatible endpoint; default local Ollama `qwen2.5:3b` |
 | `EMBED_MODEL`, `EMBED_DIM` | Embedding model and size (`bge-m3`, 1024). Changing the size requires a migration |
@@ -17,7 +19,7 @@ Created by `./scripts/bootstrap.sh` from `.env.example` with random secrets (nev
 | `TURN_USERNAME`/`TURN_CREDENTIAL` or `METERED_DOMAIN`/`METERED_API_KEY` | Alternative TURN credentials |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional Google Calendar sync. Redirect URI: `${PUBLIC_BASE_URL}/api/calendar/google/callback` |
 | `DEFAULT_STATE`, `DEFAULT_DISTRICT` | Home location the directory opens on for visitors (any Indian state and district) |
-| `DEMO_PASSWORD` | Password of seeded demo accounts (set `DEMO_MODE=false` to skip demo data) |
+| `DEMO_PASSWORD` | Demo accounts share this public password. Set `DEMO_MODE=false` to skip seeding them and block existing demo users. |
 
 ## Running
 
@@ -34,13 +36,35 @@ Development: `docker compose -f docker-compose.yml -f docker-compose.dev.yml up 
 `docker compose exec api python -m app.seed.run` (`--no-demo` for guides only). Demo accounts: clients `ravi.kumar@demo.legalai.in`, `divya.s@demo.legalai.in`; lawyers e.g. `karthik.subramanian@demo.legalai.in`, `priya.raman@demo.legalai.in` (all with `DEMO_PASSWORD`). Ravi has an active cheque-bounce case with Adv. Karthik, including a hearing, tasks and planned reminders.
 
 ## Testing & verification
+
+Use a disposable seeded database. Install both JavaScript projects with `npm ci --prefix frontend` and `npm ci --prefix e2e`, then run `cd e2e && npx playwright install chromium` in a subshell. Use a current Node 22 release. Browser tests assume the default demo password. Set `BASE` to the local web origin. The smoke and WebRTC suites use local models and speech assets. Run the page walk and overflow checks separately because both reload protected pages repeatedly from a single address. Set `SHOTS` to a temporary directory to keep screenshots outside the checkout.
+
+[Application checks](../.github/workflows/checks.yml) builds both app modes, starts fresh containers without downloading models, runs the database suite, and exercises sessions, tasks and rule-based date extraction. Local live calls and speech tests complement those checks.
+
 | Check | Command | Covers |
 |---|---|---|
-| API smoke test | `docker compose exec api python tests/smoke_api.py` | 45 checks: directory & filters, sign-up, consultation, acceptance, assistant chat reply, case/hearing/task/stage, reminder planning, slot booking, ICS feed, document OCR & extraction, guides, streamed chat bar, TURN credentials, assistant-answered call, dashboards, settings, preview, activity, notifications, TTS → STT round trip |
+| API smoke test | `docker compose exec api python tests/smoke_api.py` | Directory & filters, sign-up, consultation, acceptance, assistant chat reply, case/hearing/task/stage, reminder planning, slot booking, ICS feed, document OCR & extraction, guides, streamed chat bar, TURN credentials, assistant-answered call, dashboards, settings, preview, activity, notifications, TTS → STT round trip |
 | Page walk | `cd e2e && BASE=http://localhost:5180 npm run pages` | Every public, lawyer and client page (desktop + mobile, light + dark); fails on console errors, 404s and 5xx; screenshots in `e2e/shots/` |
-| Encryption unit tests | `docker compose run --rm api test tests/test_crypto.py` | Field/file round trips, legacy plaintext, tamper detection, key rotation, column types, blind index |
+| Python and database tests | `docker compose exec -T -e LEGALAI_TEST_DB=1 api python -m pytest -q -p no:cacheprovider -o asyncio_default_fixture_loop_scope=function` | Request validation, permissions, deadlines, reminders, dashboard totals, encryption and rotation. Omit the opt-in flag to skip database tests. |
+| Client and practice workflow | `cd e2e && BASE=http://localhost:5180 CHECK_EXTRACTION=1 npm run tasks` | IST deadlines, case picker, reminder actions, scoped AI answers, uploads and source review. Requires the worker and a seeded hearing within 14 days. |
+| Session recovery | `cd e2e && BASE=http://localhost:5180 npm run session` | Simulated throttling, concurrent tabs, cookie expiry |
+| Long content | `cd e2e && BASE=http://localhost:5180 npm run overflow` | Responsive layouts under stretched user-entered text |
+| Public build | `cd e2e && npm run early-access` | Separate Vite preview with signup intercepted by Playwright, redirects and guide search |
 | Landing motion | `cd e2e && BASE=http://localhost:5180 npm run motion` | Each landing page on desktop, mobile and dark: the 3D scene renders, the hero and step strip stay pinned, progress follows the scrollbar forwards and backwards, every scroll block finishes in place, no sideways scrolling, and reduced motion shows all content |
 | Live journeys | `cd e2e && BASE=http://localhost:5180 npm run live` | Two browsers: presence, live chat, read receipts, peer-to-peer WebRTC call with audio, hang-up, video call with screen sharing, live transcript docked above the controls and draggable, minimise / expand, Document Picture-in-Picture pop-out and return, assistant-answered call with a spoken/typed turn, call log |
+
+### Local relay test
+
+Use the optional relay overlay on a disposable local stack with speech models. Keep the secret in the same shell while managing this stack. The overlay disables external STUN and TURN services and publishes a local TCP listener on loopback. Both browser peers run on this host.
+
+```bash
+export LOCAL_RELAY_SECRET="$(openssl rand -hex 32)"
+docker compose -f docker-compose.yml -f docker-compose.relay.yml up -d --build
+docker compose exec -T web nginx -s reload
+BASE=http://localhost:5180 RELAY_ONLY=1 npm run --prefix e2e live
+```
+
+The browser test requires a selected relay candidate for audio and video. Run it again without `RELAY_ONLY` to exercise normal candidate selection. Use a separate, authenticated, publicly reachable TURN service and real networks for staging.
 
 ## Troubleshooting
 * **Assistant replies are generic / slow**: check `curl localhost:11434/api/tags` lists both models. Without a model the product still works with rule-based replies and extractive answers.
@@ -50,7 +74,10 @@ Development: `docker compose -f docker-compose.yml -f docker-compose.dev.yml up 
 * **Reminders not sent**: check `docker compose logs worker`; outreach in quiet hours is deferred until they end.
 
 ## Production checklist
-* `APP_ENV=production`, `COOKIE_SECURE=true`, HTTPS in front of `web`, real `PUBLIC_BASE_URL`/`CORS_ORIGINS`.
-* `DEMO_MODE=false`; rotate all secrets; private TURN credentials.
-* Keep `ENCRYPTION_KEY` in a secret store and back it up separately from the database. To rotate: move the current key to `ENCRYPTION_PREVIOUS_KEYS`, set a new `ENCRYPTION_KEY`, restart (data is re-encrypted on start), then clear `ENCRYPTION_PREVIOUS_KEYS`.
-* Back up the `pgdata` and `uploads` volumes; run several API replicas safely (realtime fans out through Redis, jobs through the queue).
+
+* Set `APP_ENV=production`, `DEMO_MODE=false`, `COOKIE_SECURE=true` and `RATE_LIMITS_ENABLED=true`. Use HTTPS origins for `PUBLIC_BASE_URL` and every `CORS_ORIGINS` entry. Keep `VITE_EARLY_ACCESS_MODE=false` for the authenticated workspace. Isolate production storage from development and demo volumes.
+* Terminate TLS in front of the web service and restrict direct API access. Configure trusted client IP handling at every proxy. Nginx overwrites forwarded addresses with its peer by default. If another load balancer precedes it, configure the real IP module for that trusted hop. Verify distinct client IPs reach rate limiting. Never trust arbitrary forwarded headers.
+* Use fresh random signing, encryption, database and cache secrets. Replace public TURN settings with private relay credentials. Exercise calls across real networks, OAuth redirects and any external signup provider in staging.
+* Run migrations with a single writer before starting additional workers or replicas. Migration `0005` builds two ordinary indexes and can block writes on large tables. Rehearse it against a restored copy and schedule a maintenance window. Downgrading to `0004` removes only those indexes.
+* Back up PostgreSQL, uploads and all needed encryption keys. Verify restoration with test records. To rotate, pause writers, retain the old key in `ENCRYPTION_PREVIOUS_KEYS`, set a new `ENCRYPTION_KEY` and start one API instance. Inspect startup results, search and open existing files. Check integrations separately, including calendar credentials and feed links, before retiring old keys. Preserve keys for historical backups.
+* Protect database and volume access independently. Some metadata and vectors remain readable. Review access and error logs in infrastructure outside this repository. Monitor readiness at `/api/health/ready`, job backlog, delivery failures and storage availability. Test shared file storage and concurrent load before scaling to multiple hosts.

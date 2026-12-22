@@ -28,7 +28,7 @@ function mutate(x) {
 async function stretchApi(ctx) {
   await ctx.route('**/api/**', async (route) => {
     const req = route.request()
-    if (req.method() !== 'GET' || req.url().includes('/files/')) return route.continue()
+    if ((req.method() !== 'GET' && !req.url().endsWith('/tasks/search')) || req.url().includes('/files/')) return route.continue()
     const res = await route.fetch()
     if (!(res.headers()['content-type'] || '').includes('application/json')) return route.fulfill({ response: res })
     try { return route.fulfill({ response: res, json: mutate(await res.json()) }) } catch { return route.fulfill({ response: res }) }
@@ -78,10 +78,10 @@ async function signIn(page, email) {
   await page.waitForURL(/\/(lawyer|client)/, { timeout: 20000 })
 }
 
-const LAWYER = ['/lawyer', '/lawyer/requests', '/lawyer/clients', '/lawyer/cases', '/lawyer/calendar', '/lawyer/messages',
+const LAWYER = ['/lawyer', '/lawyer/requests', '/lawyer/clients', '/lawyer/cases', '/lawyer/tasks', '/lawyer/tasks?view=hearings', '/lawyer/calendar', '/lawyer/messages',
   '/lawyer/calls', '/lawyer/documents', '/lawyer/drafts', '/lawyer/drafts/new', '/lawyer/review', '/lawyer/research',
   '/lawyer/assistant', '/lawyer/assistant?tab=reminders', '/lawyer/assistant?tab=activity', '/lawyer/guides', '/lawyer/profile']
-const CLIENT = ['/client', '/client/find-lawyer', '/client/lawyers', '/client/cases', '/client/calendar', '/client/messages',
+const CLIENT = ['/client', '/client/find-lawyer', '/client/lawyers', '/client/cases', '/client/tasks', '/client/tasks?view=hearings', '/client/calendar', '/client/messages',
   '/client/documents', '/client/drafts', '/client/guides', '/client/settings']
 
 const browser = await chromium.launch()

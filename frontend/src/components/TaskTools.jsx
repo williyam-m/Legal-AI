@@ -1,0 +1,188 @@
+import { useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { Bot, CheckCircle2, Circle, FileUp, ListChecks, Pencil, Trash2 } from 'lucide-react'
+import { api } from '../lib/api'
+import { addDays, fmtDateTime, fromInputs, toInputs } from '../lib/format'
+import { useApi, useDebounced } from '../lib/hooks'
+import { Confirm, Empty, ErrorState, Field, Modal, Segmented, useToast } from './ui'
+import '../styles/tasks.css'
+
+const TYPES = { document: 'Document', filing: 'Filing', payment: 'Payment', callback: 'Call back', other: 'Other' }
+
+export function TaskModal({ caseId, caseTitle, hearing, task, onClose, onSaved }) {
+  const toast = useToast()
+  const chooseCase = !task && !caseId
+  const [lookup, setLookup] = useState('')
+  const term = useDebounced(lookup.trim())
+  const cases = useApi(chooseCase ? '/tasks/cases' : null, { body: { q: term } })
+  const [busy, setBusy] = useState(false)
+  const [f, setForm] = useState(() => ({
+    caseId: caseId || task?.case_id || '',
+    assignee: task?.assignee || 'lawyer',
+    kind: task?.kind || 'other',
+    title: task?.title || '', description: task?.description || '', priority: task?.priority || 'normal',
+    ...(task?.due_at ? toInputs(task.due_at) : { date: '', time: '18:00' }),
+  }))
+  const set = (patch) => setForm((prev) => ({ ...prev, ...patch }))
+  const shared = f.assignee === 'client'
+  const hearingAt = hearing?.starts_at || cases.data?.items.find((c) => c.id === f.caseId)?.next_hearing_at
+  const due = f.date && f.time ? fromInputs(f.date, f.time) : null
+  const canSave = f.title.trim().length >= 2 && (!f.date || due) && (!shared || f.caseId || task)
+  const save = async (event) => {
+    event.preventDefault()
+    if (busy || !canSave) return
+    setBusy(true)
+    try {
+      const path = task ? `/tasks/${task.id}` : f.caseId ? `/cases/${f.caseId}/tasks` : '/tasks'
+      const body = { title: f.title.trim(), description: f.description.trim(), priority: f.priority, due_at: due }
+      if (!task) Object.assign(body, { assignee: f.assignee, kind: f.kind })
+      else {
+        // Keep exact instants and concurrent edits to fields the user did not change.
+        if (task.due_at && due && toInputs(task.due_at).date === f.date && toInputs(task.due_at).time === f.time) delete body.due_at
+        for (const key of Object.keys(body)) if (body[key] === task[key]) delete body[key]
+      }
+      await api(path, { method: task ? 'PATCH' : 'POST', body })
+      toast(task ? 'Task updated' : shared ? 'Request sent to your client' : 'Practice task added')
+      onSaved()
+      onClose()
+    } catch (e) { toast(e.message, { error: true }) } finally { setBusy(false) }
+  }
+  return (
+    <Modal title={task ? 'Edit task' : 'Add a task'} onClose={busy ? undefined : onClose}
+      footer={<><button className="btn" disabled={busy} onClick={onClose}>Cancel</button>
+        <button form="task-form" type="submit" className="btn btn-primary" disabled={busy || !canSave}>
+          {busy && <span className="spinner" />}{task ? 'Save changes' : shared ? 'Send request' : 'Add task'}
+        </button></>}>
+      <form id="task-form" className="col gap-12" onSubmit={save}>
+        {chooseCase && (lookup || term || cases.data?.has_more) && (
+          <Field label="Find a case" hint="Showing up to 30 matches. Search by client, case title, case number or CNR.">
+            <input className="input" type="search" value={lookup} maxLength={100}
+              onChange={(e) => { setLookup(e.target.value); set({ caseId: '' }) }} />
+          </Field>
+        )}
+        {chooseCase ? (
+          <Field label="Case">
+            <select className="select" disabled={cases.loading || term !== lookup.trim()} value={f.caseId} onChange={(e) => set({ caseId: e.target.value })}>
+              <option value="">{cases.loading ? 'Loading cases…' : shared ? 'Choose a case' : 'General practice task'}</option>
+              {cases.data?.items.map((c) => <option key={c.id} value={c.id}>{c.title} · {c.case_number || c.client_name}</option>)}
+            </select>
+          </Field>
+        ) : <b className="small">{caseTitle || task?.case_title || 'General task'}</b>}
+        {chooseCase && cases.error && <ErrorState error={cases.error} onRetry={cases.reload} />}
+        {!task && <Segmented value={f.assignee} onChange={(assignee) => set({ assignee, kind: assignee === 'client' ? 'document' : 'other' })}
+          options={[{ value: 'lawyer', label: 'Practice' }, { value: 'client', label: 'Client' }]} />}
+        <p className="small muted">{shared ? 'Your client will see this task and receive a notification.' : 'Only members of your practice can see this task.'}</p>
+        <Field label={shared ? 'What do you need from the client?' : 'Task title'}>
+          <input className="input" required maxLength={200} placeholder={shared ? 'e.g. Copy of the rental agreement' : 'e.g. Review the hearing bundle'} value={f.title} onChange={(e) => set({ title: e.target.value })} />
+        </Field>
+        <Field label="Details (optional)"><textarea className="textarea" rows={2} maxLength={4000} value={f.description} onChange={(e) => set({ description: e.target.value })} /></Field>
+        <div className="task-fields">
+          {!task && <Field label="Type"><select className="select" value={f.kind} onChange={(e) => set({ kind: e.target.value })}>{Object.entries(TYPES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>}
+          <Field label="Priority"><select className="select" value={f.priority} onChange={(e) => set({ priority: e.target.value })}><option value="normal">Normal</option><option value="high">High</option></select></Field>
+        </div>
+        <div className="task-fields">
+          <Field label="Due date"><input className="input" type="date" value={f.date} onChange={(e) => set({ date: e.target.value })} /></Field>
+          <Field label="Due time (IST)"><input className="input" type="time" value={f.time} disabled={!f.date} required={!!f.date} onChange={(e) => set({ time: e.target.value })} /></Field>
+        </div>
+        {hearingAt && <div className="row between wrap small">
+          <span>Hearing · {fmtDateTime(hearingAt)} IST</span>
+          {new Date(hearingAt) > addDays(new Date(), 1) && <button type="button" className="btn btn-sm" onClick={() => set(toInputs(addDays(hearingAt, -1)))}>Set 24 hours before</button>}
+        </div>}
+        {due && new Date(due) < new Date() && <p className="task-alert small" role="status">This deadline has already passed.</p>}
+        {due && hearingAt && new Date(due) >= new Date(hearingAt) && <p className="task-alert small" role="status">This task will be due at or after the hearing starts.</p>}
+      </form>
+    </Modal>
+  )
+}
+
+function TaskRow({ task: t, isLawyer, showCase, onChanged, onEdit, onCancel }) {
+  const toast = useToast()
+  const fileInput = useRef(null)
+  const [busy, setBusy] = useState(false)
+  const done = t.status === 'done'
+  const upload = !isLawyer && !done && t.kind === 'document'
+  const base = isLawyer ? '/lawyer' : '/client'
+  const change = async (file) => {
+    if (busy) return
+    setBusy(true)
+    try {
+      if (file) {
+        const form = new FormData()
+        form.append('file', file)
+        if (t.case_id) form.append('case_id', t.case_id)
+        form.append('task_id', t.id)
+        await api('/documents', { method: 'POST', form })
+        toast('Document uploaded and task completed')
+      } else {
+        await api(`/tasks/${t.id}`, { method: 'PATCH', body: { status: done ? 'open' : 'done' } })
+        toast(done ? 'Task reopened' : 'Task completed')
+      }
+      onChanged()
+    } catch (err) { toast(err.message, { error: true }) } finally { setBusy(false) }
+  }
+  return (
+    <li className={`task-row${done ? ' is-done' : ''}`}>
+      <button className="btn btn-ghost btn-icon" disabled={busy} onClick={() => change()}
+        aria-label={`${done ? 'Reopen' : 'Complete'} ${t.title}`}>
+        {busy ? <span className="spinner" /> : done ? <CheckCircle2 /> : <Circle />}
+      </button>
+      <div className="task-content">
+        <div className="row wrap gap-4">
+          <b className="task-title">{t.title}</b>
+          {t.priority === 'high' && <span className="badge badge-soft">High</span>}
+          {t.created_by_assistant && <span className="badge"><Bot />Assistant</span>}
+        </div>
+        {showCase && t.case_id && <Link className="task-link" to={`${base}/cases/${t.case_id}?tab=tasks`}>{t.case_title}{t.case_number && ` · ${t.case_number}`}</Link>}
+        {t.description && <p className="task-detail small prewrap">{t.description}</p>}
+        <div className="task-meta">
+          <span>{TYPES[t.kind]}</span>
+          {isLawyer && <span>{t.assignee === 'client' ? t.client_name || 'Client' : 'Practice'}</span>}
+          {showCase && !t.case_id && <span>General{isLawyer && t.assignee === 'lawyer' && t.client_name ? ` · ${t.client_name}` : ''}</span>}
+        </div>
+      </div>
+      <div className="task-deadline">
+        <span className={t.overdue ? 'task-alert' : 'muted'}>{done ? 'Completed' : t.overdue ? 'Overdue' : t.due_at ? 'Due' : 'No due date'}</span>
+        {(done ? t.completed_at : t.due_at) && <time dateTime={done ? t.completed_at : t.due_at}>{fmtDateTime(done ? t.completed_at : t.due_at)} IST</time>}
+      </div>
+      {!done && (isLawyer || upload) && <div className="row gap-4 task-actions">
+        {isLawyer && <>
+          <button className="btn btn-ghost btn-icon" disabled={busy} aria-label={`Edit ${t.title}`} title="Edit task" onClick={() => onEdit(t)}><Pencil /></button>
+          <button className="btn btn-ghost btn-icon" disabled={busy} aria-label={`Cancel ${t.title}`} title="Cancel task" onClick={() => onCancel(t)}><Trash2 /></button>
+        </>}
+        {upload && <>
+          <button className="btn btn-sm" disabled={busy} onClick={() => fileInput.current?.click()}><FileUp />Upload</button>
+          <input type="file" hidden ref={fileInput} accept=".pdf,.jpg,.jpeg,.png,.webp,.tif,.tiff,.docx,.txt" onChange={(e) => {
+            const file = e.target.files[0]
+            e.target.value = ''
+            if (file) change(file)
+          }} />
+        </>}
+      </div>}
+    </li>
+  )
+}
+
+export function TaskList({ tasks, isLawyer, caseTitle, showCase = false, onChanged }) {
+  const [edit, setEdit] = useState(null)
+  const [cancel, setCancel] = useState(null)
+  const toast = useToast()
+  const remove = async () => {
+    try {
+      await api(`/tasks/${cancel.id}`, { method: 'DELETE' })
+      toast('Task cancelled')
+      setCancel(null)
+      onChanged()
+    } catch (err) { toast(err.message, { error: true }) }
+  }
+  if (!tasks.length) return <Empty icon={ListChecks} title="Nothing to do">{isLawyer ? 'Request documents or add a practice task.' : 'Your lawyer will add anything they need from you here.'}</Empty>
+  return (
+    <>
+      <ul className="task-list">
+        {tasks.map((t) => <TaskRow key={t.id} task={t} isLawyer={isLawyer} showCase={showCase} onChanged={onChanged} onEdit={setEdit} onCancel={setCancel} />)}
+      </ul>
+      {edit && <TaskModal task={edit} caseTitle={caseTitle} onClose={() => setEdit(null)} onSaved={onChanged} />}
+      {cancel && <Confirm danger title="Cancel this task?" message={`“${cancel.title}” will leave the task list and its pending reminders will stop.`}
+        confirmLabel="Cancel task" onConfirm={remove} onClose={() => setCancel(null)} />}
+    </>
+  )
+}

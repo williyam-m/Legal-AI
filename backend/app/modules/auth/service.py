@@ -78,7 +78,7 @@ async def authenticate(db: AsyncSession, email: str, password: str) -> User:
         raise wrong
     if not verify_password(user.password_hash, password):
         raise wrong
-    if not user.is_active:
+    if not user.can_sign_in:
         raise AppError(403, "account_disabled", "This account has been disabled. Please contact support.")
     if password_needs_rehash(user.password_hash):
         user.password_hash = hash_password(password)
@@ -139,7 +139,7 @@ async def rotate_refresh(db: AsyncSession, raw: str | None, user_agent: str | No
     else:
         token.revoked_at = now
     user = await db.get(User, token.user_id)
-    if user is None or not user.is_active:
+    if user is None or not user.can_sign_in:
         raise invalid_session()
     user.last_seen_at = now
     access, new_raw = await issue_tokens(db, user, family_id=token.family_id, user_agent=user_agent)
@@ -246,7 +246,7 @@ async def _invited_user(db: AsyncSession, token: str) -> User:
         user = await db.get(User, uuid.UUID(payload["uid"]))
     except (jwt.PyJWTError, ValueError, KeyError):
         raise expired from None
-    if user is None or not user.is_active or sha256_hex(user.password_hash)[:16] != payload.get("ph"):
+    if user is None or not user.can_sign_in or sha256_hex(user.password_hash)[:16] != payload.get("ph"):
         raise expired
     return user
 

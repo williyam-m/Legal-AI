@@ -61,14 +61,15 @@ async def sync_hearing_event(db: AsyncSession, case: Case, hearing: Hearing) -> 
         details.append(f"Before {hearing.judge}")
     if hearing.client_must_attend:
         details.append("Client to attend")
-    ev.title = f"Hearing: {case.title}"
+    ev.title = f"Hearing: {case.title}"[:200]
     ev.description = " · ".join(details)
-    ev.location = location or None
+    ev.location = location[:255] or None
     ev.starts_at = hearing.starts_at
     ev.ends_at = hearing.ends_at or hearing.starts_at + timedelta(hours=1)
     ev.status = "cancelled" if hearing.status == "cancelled" else "confirmed"
     await db.flush()
     _push_google(db, ev)
+    publish_after_commit(db, [ev.owner_id, ev.client_id], "calendar.updated", {"id": str(ev.id)})
     return ev
 
 
@@ -76,6 +77,7 @@ async def remove_hearing_event(db: AsyncSession, hearing_id: uuid.UUID) -> None:
     ev = await db.scalar(select(CalendarEvent).where(CalendarEvent.hearing_id == hearing_id))
     if ev is not None:
         _delete_google(db, ev)
+        publish_after_commit(db, [ev.owner_id, ev.client_id], "calendar.updated", {"id": str(ev.id)})
         await db.delete(ev)
         # Flush now: the hearing row is deleted next and would cascade to this event first.
         await db.flush()

@@ -86,7 +86,7 @@ export default function ForLawyers() {
               <ScrubHead>
                 <span className="kicker">Outbound</span>
                 <h2 className="h2">Clients show up <span className="serif">prepared.</span></h2>
-                <p className="sub">Add a hearing once. Reminders are planned automatically - by message or a short phone call - and re-planned if the date moves.</p>
+                <p className="sub">See upcoming hearings alongside open tasks and document requests. Check for calendar overlaps and set deadlines before court.</p>
               </ScrubHead>
               <Points items={[
                 [PhoneOutgoing, 'Reminder calls', 'The assistant calls, reads out the details and asks the client to confirm.'],

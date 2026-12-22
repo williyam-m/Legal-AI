@@ -69,7 +69,11 @@ class Hearing(UUIDPk, CreatedAt, Base):
 
 class CaseTask(UUIDPk, CreatedAt, Base):
     __tablename__ = "case_tasks"
-    __table_args__ = (Index("ix_case_tasks_tenant_due", "tenant_id", "due_at"),)
+    __table_args__ = (
+        Index("ix_case_tasks_tenant_due", "tenant_id", "due_at"),
+        Index("ix_case_tasks_client_status_due", "client_id", "assignee", "status", "due_at"),
+        Index("ix_case_tasks_tenant_status_due", "tenant_id", "status", "due_at"),
+    )
 
     tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
     case_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"), index=True)

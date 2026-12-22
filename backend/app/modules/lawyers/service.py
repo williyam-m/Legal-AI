@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.database import unique_slug
 from app.core.errors import AppError, forbidden, not_found
 from app.core.realtime import online_map
@@ -120,6 +121,8 @@ async def search(
     page_size: int,
 ) -> dict[str, Any]:
     base = [User.is_active.is_(True), User.role == "lawyer"]
+    if not settings.demo_mode:
+        base.append(User.is_demo.is_(False))
     if practice_area:
         base.append(LawyerProfile.practice_areas.contains([practice_area]))
     if language:
@@ -193,7 +196,8 @@ async def get_profile_row(db: AsyncSession, slug: str) -> tuple[LawyerProfile, U
         await db.execute(
             select(LawyerProfile, User)
             .join(User, User.id == LawyerProfile.user_id)
-            .where(LawyerProfile.slug == slug, User.is_active.is_(True), User.role == "lawyer")
+            .where(LawyerProfile.slug == slug, User.is_active.is_(True), User.role == "lawyer",
+                   User.is_demo.is_(False) if not settings.demo_mode else True)
         )
     ).first()
     if not row:

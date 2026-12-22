@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from urllib.parse import urlsplit
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -10,7 +11,7 @@ _INSECURE = {"", "change-me", "changeme", "secret", "password"}
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(extra="ignore")
+    model_config = SettingsConfigDict(extra="ignore", hide_input_in_errors=True)
 
     # --- core ---
     app_env: str = "development"
@@ -82,7 +83,7 @@ class Settings(BaseSettings):
 
     @property
     def is_production(self) -> bool:
-        return self.app_env.lower() == "production"
+        return self.app_env.strip().lower() in {"production", "prod"}
 
     @property
     def cors_origin_list(self) -> list[str]:
@@ -111,10 +112,21 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _validate_production(self) -> "Settings":
         if self.is_production:
-            if self.secret_key in _INSECURE or len(self.secret_key) < 32:
+            if self.secret_key in _INSECURE or len(self.secret_key.strip()) < 32:
                 raise ValueError("SECRET_KEY must be a strong random value in production")
-            if self.encryption_key in _INSECURE:
-                raise ValueError("ENCRYPTION_KEY must be set in production")
+            if len(self.encryption_key.strip()) < 32 or self.encryption_key == self.secret_key:
+                raise ValueError("Set a distinct ENCRYPTION_KEY of at least 32 characters in production")
+            if self.demo_mode:
+                raise ValueError("DEMO_MODE must be false in production")
+            if not self.rate_limits_enabled:
+                raise ValueError("RATE_LIMITS_ENABLED must be true in production")
+            for origin in [self.public_base_url, *self.cors_origin_list]:
+                url = urlsplit(origin)
+                if (url.scheme != "https" or not url.hostname or url.username is not None
+                        or "*" in origin or url.path not in ("", "/") or url.query or url.fragment):
+                    raise ValueError("PUBLIC_BASE_URL and CORS_ORIGINS must be explicit HTTPS origins")
+                # Accessing port also rejects invalid or out-of-range ports.
+                _ = url.port
             if not self.cookie_secure:
                 raise ValueError("COOKIE_SECURE must be true in production")
         return self

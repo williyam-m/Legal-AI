@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { Suspense, useEffect, useState } from 'react'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
-  Bell, BookOpen, Bot, Briefcase, CalendarDays, FileText, Home, Inbox, LogOut, Menu, MessageSquare, Moon,
+  Bell, BookOpen, Bot, Briefcase, CalendarDays, FileText, Home, Inbox, ListChecks, LogOut, Menu, MessageSquare, Moon,
   PenLine, Phone, Scale, Search, Settings, ShieldCheck, Sun, UserCog, UserRound, Users,
 } from 'lucide-react'
 import { api } from '../lib/api'
@@ -11,7 +11,7 @@ import { useTheme } from '../lib/hooks'
 import { useEvent } from '../lib/realtime'
 import AIChatBar from './AIChatBar'
 import { CallProvider } from './Calls'
-import { Avatar, Logo, Popover, useToast } from './ui'
+import { Avatar, Logo, PageLoader, Popover, useToast } from './ui'
 
 const LAWYER_NAV = [
   { to: '/lawyer', label: 'Home', icon: Home, end: true },
@@ -19,6 +19,7 @@ const LAWYER_NAV = [
   { to: '/lawyer/clients', label: 'Clients', icon: Users },
   { to: '/lawyer/team', label: 'Team & handovers', icon: UserCog, badge: 'handovers' },
   { to: '/lawyer/cases', label: 'Cases', icon: Briefcase },
+  { to: '/lawyer/tasks', label: 'Tasks', icon: ListChecks },
   { to: '/lawyer/calendar', label: 'Calendar', icon: CalendarDays },
   { to: '/lawyer/messages', label: 'Messages', icon: MessageSquare, badge: 'unread' },
   { to: '/lawyer/calls', label: 'Calls', icon: Phone },
@@ -39,6 +40,7 @@ const CLIENT_NAV = [
   { to: '/client/find-lawyer', label: 'Find a lawyer', icon: Search },
   { to: '/client/lawyers', label: 'My lawyers', icon: Users },
   { to: '/client/cases', label: 'My cases', icon: Briefcase },
+  { to: '/client/tasks', label: 'To do', icon: ListChecks },
   { to: '/client/calendar', label: 'Appointments', icon: CalendarDays },
   { to: '/client/messages', label: 'Messages', icon: MessageSquare, badge: 'unread' },
   { to: '/client/documents', label: 'Documents', icon: FileText },
@@ -75,7 +77,6 @@ function useCounts(isLawyer) {
 function Notifications() {
   const [open, setOpen] = useState(false)
   const [data, setData] = useState({ items: [], unread: 0 })
-  const navigate = useNavigate()
   const toast = useToast()
   const load = () => api('/notifications').then(setData).catch(() => {})
   useEffect(() => { load() }, [])
@@ -87,13 +88,12 @@ function Notifications() {
     await api('/notifications/read', { method: 'POST', body: {} })
     setData((d) => ({ unread: 0, items: d.items.map((n) => ({ ...n, read: true })) }))
   }
-  const openItem = async (n) => {
+  const openItem = (n) => {
     setOpen(false)
     if (!n.read) {
       api('/notifications/read', { method: 'POST', body: { ids: [n.id] } }).catch(() => {})
       setData((d) => ({ unread: Math.max(0, d.unread - 1), items: d.items.map((x) => (x.id === n.id ? { ...x, read: true } : x)) }))
     }
-    if (n.link) navigate(n.link)
   }
   return (
     <div style={{ position: 'relative' }}>
@@ -107,17 +107,19 @@ function Notifications() {
           {data.unread > 0 && <button className="btn btn-ghost btn-sm" onClick={markAll}>Mark all read</button>}
         </div>
         {data.items.length === 0 && <p className="muted small" style={{ padding: '20px 10px', textAlign: 'center' }}>You're all caught up.</p>}
-        {data.items.map((n) => (
-          <div key={n.id} className={`notif ${n.read ? '' : 'unread'}`} onClick={() => openItem(n)} role="button" tabIndex={0}
-            onKeyDown={(e) => { if (e.key === 'Enter') openItem(n) }}>
-            {!n.read ? <span className="unread-dot" /> : <span style={{ width: 7 }} />}
-            <div className="grow">
-              <div className="t small">{n.title}</div>
-              {n.body && <div className="tiny muted clamp-2">{n.body}</div>}
-              <div className="tiny subtle mt-4">{timeAgo(n.created_at)}</div>
-            </div>
-          </div>
-        ))}
+        {data.items.map((n) => {
+          const Item = n.link ? Link : 'button'
+          return (
+            <Item key={n.id} to={n.link || undefined} className={`notif ${n.read ? '' : 'unread'}`} onClick={() => openItem(n)}>
+              {!n.read ? <span className="unread-dot" /> : <span style={{ width: 7 }} />}
+              <div className="grow">
+                <div className="t small">{n.title}</div>
+                {n.body && <div className="tiny muted clamp-2">{n.body}</div>}
+                <div className="tiny subtle mt-4">{timeAgo(n.created_at)}</div>
+              </div>
+            </Item>
+          )
+        })}
       </Popover>
     </div>
   )
@@ -161,14 +163,16 @@ export default function Shell() {
       <div className={`shell ${navOpen ? 'nav-open' : ''}`} onClick={(e) => { if (navOpen && e.target === e.currentTarget) setNavOpen(false) }}>
         <aside className="sidebar" aria-label="Main navigation">
           <NavLink to={isLawyer ? '/lawyer' : '/client'}><Logo /></NavLink>
-          {nav.map((item, i) => (item.section
-            ? <div key={i} className="nav-label">{item.section}</div>
-            : (
-              <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
-                <item.icon />{item.label}
-                {item.badge && counts[item.badge] > 0 && <span className="count">{counts[item.badge]}</span>}
-              </NavLink>
-            )))}
+          <nav className="sidebar-links">
+            {nav.map((item, i) => (item.section
+              ? <div key={i} className="nav-label">{item.section}</div>
+              : (
+                <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+                  <item.icon />{item.label}
+                  {item.badge && counts[item.badge] > 0 && <span className="count">{counts[item.badge]}</span>}
+                </NavLink>
+              )))}
+          </nav>
           <div className="sidebar-foot">
             {isLawyer && <AssistantStatus />}
             <div style={{ position: 'relative' }}>
@@ -196,7 +200,7 @@ export default function Shell() {
             <button className="btn btn-ghost btn-icon" onClick={toggleTheme} aria-label="Toggle dark mode">{theme === 'dark' ? <Sun /> : <Moon />}</button>
             <Notifications />
           </header>
-          <Outlet />
+          <Suspense fallback={<div className="page"><PageLoader /></div>}><Outlet /></Suspense>
         </div>
       </div>
       <AIChatBar />

@@ -67,7 +67,7 @@ def bearer_token(request: Request) -> str | None:
 
 async def principal_for_user_id(db: AsyncSession, user_id: uuid.UUID) -> Principal:
     user = await db.get(User, user_id)
-    if user is None or not user.is_active:
+    if user is None or not user.can_sign_in:
         raise unauthorized()
     principal = Principal(user=user)
     if user.role in PRACTICE_ROLES:

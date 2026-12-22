@@ -43,6 +43,7 @@ class CreatedAt:
 
 engine = create_async_engine(
     settings.database_url,
+    hide_parameters=True,
     pool_size=10,
     max_overflow=10,
     pool_pre_ping=True,

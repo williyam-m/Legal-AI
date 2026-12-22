@@ -36,7 +36,6 @@ from app.modules.india.catalog import (
     track_stages,
 )
 from app.modules.memory import service as memory
-from app.modules.memory.models import CaseMemory
 from app.modules.notifications.service import notify
 
 
@@ -82,7 +81,7 @@ def serialize_hearing(h: Hearing, case: Case | None = None) -> dict[str, Any]:
     return data
 
 
-def serialize_task(t: CaseTask, case_title: str | None = None) -> dict[str, Any]:
+def serialize_task(t: CaseTask, case_title: str | None = None, *, now: datetime | None = None) -> dict[str, Any]:
     return {
         "id": t.id,
         "case_id": t.case_id,
@@ -99,7 +98,7 @@ def serialize_task(t: CaseTask, case_title: str | None = None) -> dict[str, Any]
         "created_by_assistant": t.created_by_assistant,
         "document_id": t.document_id,
         "created_at": t.created_at,
-        "overdue": bool(t.due_at and t.status == "open" and t.due_at < now_utc()),
+        "overdue": bool(t.due_at and t.status == "open" and t.due_at < (now or now_utc())),
     }
 
 
@@ -272,6 +271,7 @@ async def list_cases(
     q: str | None = None,
     client_id: uuid.UUID | None = None,
     practice_area: str | None = None,
+    limit: int = 300,
 ) -> list[dict[str, Any]]:
     now = now_utc()
     next_h = (
@@ -311,11 +311,13 @@ async def list_cases(
                 User.full_name.ilike(pattern),
             )
         )
-    rows = (await db.execute(stmt.order_by(Case.status == "closed", Case.updated_at.desc()).limit(300))).all()
+    rows = (await db.execute(stmt.order_by(Case.status == "closed", Case.updated_at.desc(), Case.id).limit(limit))).all()
     out = []
     for case, other, next_at in rows:
         item = _base_case(case)
         item.pop("_stages", None)
+        if not principal.is_lawyer:
+            item.pop("opposing_counsel", None)
         item["next_hearing_at"] = next_at
         item["client" if principal.is_lawyer else "lawyer"] = _person(other)
         out.append(item)
@@ -477,8 +479,8 @@ async def case_detail(db: AsyncSession, principal: Any, case: Case) -> dict[str,
     data["next_hearing"] = serialize_hearing(nh) if nh else None
     task_stmt = select(CaseTask).where(CaseTask.case_id == case.id, CaseTask.status != "cancelled")
     if not principal.is_lawyer:
-        task_stmt = task_stmt.where(CaseTask.assignee == "client")
-    tasks = (await db.scalars(task_stmt.order_by(CaseTask.status, CaseTask.due_at.asc().nulls_last()))).all()
+        task_stmt = task_stmt.where(CaseTask.assignee == "client", CaseTask.client_id == principal.id)
+    tasks = (await db.scalars(task_stmt.order_by((CaseTask.status == "open").desc(), CaseTask.due_at.asc().nulls_last(), CaseTask.id))).all()
     data["tasks"] = [serialize_task(t) for t in tasks]
     note_stmt = (
         select(CaseNote, User.full_name, User.role)
@@ -490,18 +492,7 @@ async def case_detail(db: AsyncSession, principal: Any, case: Case) -> dict[str,
     notes = (await db.execute(note_stmt.order_by(CaseNote.created_at.desc()).limit(100))).all()
     data["notes"] = [serialize_note(n, display_name(name, role) if name else "Assistant") for n, name, role in notes]
     data["documents"] = await list_documents(db, principal, case_id=case.id)
-    brief = await db.get(CaseMemory, case.id)
-    if brief is not None:
-        data["brief"] = {
-            "summary": brief.summary if principal.is_lawyer else brief.client_summary,
-            "client_summary": brief.client_summary,
-            "key_facts": brief.key_facts,
-            "next_steps": brief.next_steps,
-            "risks": brief.risks if principal.is_lawyer else [],
-            "updated_at": brief.updated_at,
-        }
-    else:
-        data["brief"] = None
+    data["brief"] = await memory.brief_payload(db, case, for_lawyer=principal.is_lawyer)
     data["conversation_id"] = await db.scalar(
         select(Conversation.id).where(
             Conversation.tenant_id == case.tenant_id,
@@ -560,7 +551,7 @@ async def add_hearing(
 
 
 async def _hearing_for(db: AsyncSession, principal: Any, hearing_id: uuid.UUID) -> tuple[Hearing, Case]:
-    hearing = await db.get(Hearing, hearing_id)
+    hearing = await db.get(Hearing, hearing_id, with_for_update=True)
     if hearing is None:
         raise not_found("Hearing")
     case = await get_case_for(db, principal, hearing.case_id)
@@ -574,13 +565,19 @@ async def update_hearing(db: AsyncSession, principal: Any, hearing_id: uuid.UUID
     next_date = changes.pop("next_date", None)
     next_purpose = changes.pop("next_purpose", None)
     new_status = changes.pop("status", None)
-    moved = "starts_at" in changes and changes["starts_at"] and changes["starts_at"] != hearing.starts_at
+    moved = bool(changes.get("starts_at") and changes["starts_at"] != hearing.starts_at)
+    duration = (hearing.ends_at - hearing.starts_at) if hearing.ends_at else timedelta(hours=1)
     for field, value in changes.items():
-        if value is None and field in {"starts_at"}:
+        if value is None and field in {"starts_at", "purpose", "client_must_attend"}:
             continue
         setattr(hearing, field, value)
-    if moved and ("ends_at" not in changes or not changes.get("ends_at")):
-        hearing.ends_at = hearing.starts_at + timedelta(hours=1)
+    if moved and not changes.get("ends_at"):
+        hearing.ends_at = hearing.starts_at + duration
+    if hearing.ends_at and hearing.ends_at <= hearing.starts_at:
+        raise bad_request("End time must be after the start time.")
+    if next_date and ((new_status or hearing.status) not in {"completed", "adjourned"}
+                      or next_date <= hearing.starts_at):
+        raise bad_request("Choose a later date for a heard or adjourned hearing.")
 
     if new_status and new_status != hearing.status:
         hearing.status = new_status
@@ -593,6 +590,8 @@ async def update_hearing(db: AsyncSession, principal: Any, hearing_id: uuid.UUID
             )
             memory.index_after_commit(db, "hearing", hearing.id)
         await planner.cancel_for_ref(db, "hearing", hearing.id)
+        if new_status == "scheduled":
+            await planner.plan_hearing(db, hearing, case)
     elif moved:
         await planner.cancel_for_ref(db, "hearing", hearing.id)
         await planner.plan_hearing(db, hearing, case)
@@ -610,6 +609,12 @@ async def update_hearing(db: AsyncSession, principal: Any, hearing_id: uuid.UUID
     await calendar.sync_hearing_event(db, case, hearing)
 
     if next_date:
+        # A retry of the same outcome must not schedule the next hearing twice.
+        existing = await db.scalar(select(Hearing.id).where(
+            Hearing.case_id == case.id, Hearing.starts_at == next_date, Hearing.status != "cancelled",
+        ).limit(1))
+        if existing:
+            return hearing
         await add_hearing(
             db, principal, case,
             HearingCreate(
@@ -684,7 +689,7 @@ async def add_task(
         await add_event(
             db, case, "task_added",
             ("Document requested: " if task.kind == "document" and task.assignee == "client" else "Task added: ") + task.title,
-            detail=(f"Due {fmt_date(task.due_at)}" if task.due_at else ""),
+            detail=(f"Due {fmt_datetime(task.due_at)} IST" if task.due_at else ""),
             visibility=visibility, actor_type="assistant" if by_assistant else "lawyer",
             actor_id=None if by_assistant else principal.id, ref_type="task", ref_id=task.id,
         )
@@ -692,60 +697,82 @@ async def add_task(
         await notify(
             db, client_id, kind="task.assigned",
             title=("Please share: " if task.kind == "document" else "Action needed: ") + task.title,
-            body=(f"Due {fmt_date(task.due_at)}. " if task.due_at else "") + clip(task.description, 160),
-            link=f"/client/cases/{case.id}" if case is not None else "/client",
+            body=(f"Due {fmt_datetime(task.due_at)} IST. " if task.due_at else "") + clip(task.description, 160),
+            link=f"/client/cases/{case.id}?tab=tasks" if case is not None else "/client/tasks",
             tenant_id=task.tenant_id, priority=task.priority,
         )
         if principal.is_lawyer:
-            await planner.plan_task(db, task, principal.id)
-    publish_after_commit(db, [principal.id] + ([client_id] if task.assignee == "client" else []), "task.updated", {"id": str(task.id)})
+            await planner.plan_task(db, task, case.lead_lawyer_id if case else principal.id)
+    targets = {principal.id, case.lead_lawyer_id if case else None}
+    if task.assignee == "client":
+        targets.add(client_id)
+    publish_after_commit(db, targets, "task.updated", {"id": str(task.id)})
     return task
 
 
 async def update_task(db: AsyncSession, principal: Any, task_id: uuid.UUID, data: TaskUpdate) -> CaseTask:
-    task = await db.get(CaseTask, task_id)
+    # Serialise completion, upload and cancellation so retries cannot duplicate notifications.
+    task = await db.get(CaseTask, task_id, with_for_update=True)
     if task is None:
         raise not_found("Task")
+    changes = data.model_dump(exclude_unset=True)
     if principal.is_lawyer:
         if task.tenant_id != principal.tenant_id:
             raise not_found("Task")
     else:
-        if task.client_id != principal.id or task.assignee != "client":
+        if task.client_id != principal.id or task.assignee != "client" or task.status == "cancelled":
             raise not_found("Task")
-        if set(data.model_dump(exclude_unset=True)) - {"status"}:
-            raise forbidden("You can only mark your tasks as done.")
-    changes = data.model_dump(exclude_unset=True)
+        if set(changes) != {"status"} or data.status not in {"open", "done"}:
+            raise forbidden("You can only complete or reopen your own tasks.")
+
     new_status = changes.pop("status", None)
+    previous_due = task.due_at
+    previous_status = task.status
     for field, value in changes.items():
         if value is not None or field == "due_at":
-            setattr(task, field, value)
+            setattr(task, field, value.strip() if isinstance(value, str) else value)
     if new_status and new_status != task.status:
         task.status = new_status
         task.completed_at = now_utc() if new_status == "done" else None
-        if new_status != "open":
-            await planner.cancel_for_ref(db, "task", task.id)
-        if task.case_id and new_status == "done":
-            case = await db.get(Case, task.case_id)
-            if case is not None:
-                who = "client" if principal.is_client else "lawyer"
-                await add_event(
-                    db, case, "task_done", f"Completed: {task.title}",
-                    visibility="client" if task.assignee == "client" else "internal",
-                    actor_type=who, actor_id=principal.id, ref_type="task", ref_id=task.id,
-                )
-                if principal.is_client:
-                    await notify(
-                        db, case.lead_lawyer_id, kind="task.done",
-                        title=f"{principal.user.full_name} completed: {task.title}",
-                        link=f"/lawyer/cases/{case.id}", tenant_id=case.tenant_id,
-                    )
-    elif "due_at" in changes and task.status == "open" and task.assignee == "client":
+    if not db.is_modified(task):
+        return task
+
+    case = await db.get(Case, task.case_id) if task.case_id else None
+    lead = case.lead_lawyer_id if case else task.created_by
+    shared = task.assignee == "client"
+    status_changed = task.status != previous_status
+    due_changed = task.due_at != previous_due
+    if shared and (status_changed or due_changed):
         await planner.cancel_for_ref(db, "task", task.id)
-        lead = principal.id if principal.is_lawyer else None
-        if lead:
+        if task.status == "open" and lead:
             await planner.plan_task(db, task, lead)
-    targets = {task.client_id} if task.assignee == "client" else set()
-    publish_after_commit(db, [principal.id, *targets], "task.updated", {"id": str(task.id)})
+
+    labels = {"open": "Reopened", "done": "Completed", "cancelled": "Cancelled"}
+    action = labels[task.status] if status_changed else "Updated"
+    detail = ""
+    if due_changed:
+        detail = f"Due {fmt_datetime(task.due_at)} IST" if task.due_at else "Due date removed"
+    if case:
+        await add_event(
+            db, case, f"task_{task.status}" if status_changed else "task_updated",
+            f"{action}: {task.title}", detail=detail, visibility="client" if shared else "internal",
+            actor_type="client" if principal.is_client else "lawyer", actor_id=principal.id,
+            ref_type="task", ref_id=task.id,
+        )
+    if principal.is_client and lead:
+        await notify(
+            db, lead, kind=f"task.{task.status}", title=f"{principal.user.full_name} {action.lower()}: {task.title}",
+            link=f"/lawyer/cases/{case.id}?tab=tasks" if case else "/lawyer/tasks", tenant_id=task.tenant_id,
+        )
+    elif shared and principal.is_lawyer:
+        await notify(
+            db, task.client_id, kind="task.updated", title=f"{action}: {task.title}", body=detail,
+            link=f"/client/cases/{case.id}?tab=tasks" if case else "/client/tasks", tenant_id=task.tenant_id,
+        )
+    targets = {principal.id, lead}
+    if shared:
+        targets.add(task.client_id)
+    publish_after_commit(db, targets, "task.updated", {"id": str(task.id)})
     return task
 
 

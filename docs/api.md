@@ -2,7 +2,7 @@
 
 Base path: `/api`. Interactive schema at `/api/docs` (disabled when `APP_ENV=production`).
 
-**Authentication.** `Authorization: Bearer <access token>` (15 min). Obtain one from `/auth/login`, `/auth/register`, `/auth/accept-invite` or `/auth/refresh` (uses the `httpOnly` refresh cookie). Roles: `client`, `lawyer`. "Lawyer" endpoints are scoped to the caller's practice.
+**Authentication.** `Authorization: Bearer <access token>` (15 min). Obtain one from `/auth/login`, `/auth/register`, `/auth/accept-invite` or `/auth/refresh` (uses the `httpOnly` refresh cookie). Roles include `client`, `lawyer` and `staff`. Practice endpoints here include authorized staff, subject to owner restrictions.
 
 **Errors.** Always `{"error": {"code": "...", "message": "user-friendly text", "details"?: ...}}`. Common codes: `unauthorized` 401, `forbidden` 403, `not_found` 404, `invalid_input` 422, `rate_limited` 429, `slot_unavailable` 409, `busy`/`offline`/`unavailable` 409 (calls), `server_error` 500.
 
@@ -55,10 +55,15 @@ Base path: `/api`. Interactive schema at `/api/docs` (disabled when `APP_ENV=pro
 | GET | `/hearings?start=&end=` | any | |
 | POST | `/cases/{id}/hearings` | lawyer | Plans reminders and a calendar event |
 | PATCH / DELETE | `/hearings/{id}` | lawyer | `status, outcome_notes, next_date, next_purpose` (adjournment creates the next hearing) |
-| GET | `/tasks?status=&assignee=` | any | |
+| GET | `/tasks?status=&assignee=` | any | Original array response |
+| POST | `/tasks/search` | any | Read-only. Body accepts `view`, `case_id`, `assignee`, `high_only`, `q` (up to 100 characters), `page` and `limit` (25 by default, up to 100). Returns `items, counts, total, page, limit, as_of`. |
+| POST | `/tasks/cases` | lawyer | Read-only. Optional `q` matches client name, case title, number or CNR. Returns up to 30 non-closed cases with next hearing times and a `has_more` flag. |
+| GET | `/tasks/hearings?page=1&limit=12` | any | Scheduled hearings in the next 14 days, up to 50 per page. Flags pending work, overdue items, document requests, undated tasks and tasks due at or after each hearing. Only practice users receive the lead lawyer overlap flag. |
 | POST | `/cases/{id}/tasks`, `/tasks` | lawyer | Client tasks plan document/deadline reminders |
-| PATCH / DELETE | `/tasks/{id}` | any / lawyer | Clients can mark their own tasks done |
+| PATCH / DELETE | `/tasks/{id}` | any / lawyer | Clients can set only `status` to `done` or `open` on their own assigned requests. Omit `due_at` to retain the deadline or send null as a practice user to clear it. DELETE cancels the task. |
 | POST | `/cases/{id}/notes` · DELETE `/notes/{id}` | lawyer | `visibility: internal\|client`, `source: typed\|voice` |
+
+Task views are `open` (default), `overdue`, `today` (now until midnight IST), `upcoming` (the next seven calendar days starting tomorrow), `undated` and `done`. Counts include all matching pages with the same visibility, search, case, assignee and priority filters. Cancelled work is excluded. Uploading to a task through `POST /documents` requires an open document request with matching practice, case and client. A client upload completes the request.
 
 ## Calendar (`/calendar`)
 | Method | Path | Notes |

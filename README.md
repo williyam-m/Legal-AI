@@ -4,7 +4,7 @@
 
 Legal AI connects people with the right advocate in their district and keeps both sides in step from the first consultation to the final order. Clients always know where their case stands. Lawyers run their whole practice from one workspace, with a personal AI assistant that answers clients, books meetings and sends reminders while they are in court.
 
-- **Live:** https://legalai-in.vercel.app/
+- [Public site](https://legalai-in.vercel.app/) · [Full local workspace](#quick-start-run-it-locally) · [Product review and release priorities](docs/product-review.md)
 - **Product Demo:** https://youtu.be/c4YbWMqTW9o
 
 ---
@@ -36,11 +36,11 @@ Legal AI fixes both sides:
 
 | Clients get | Lawyers get |
 |---|---|
-| Verified advocates in their own district, for their exact problem | A steady stream of relevant consultation requests |
+| Advocate profiles filtered by district and area of law | A steady stream of relevant consultation requests |
 | A clear view of every case stage, hearing and to-do | Clients, cases, hearings, documents and calendar in one place |
 | Reminders before every date, by message or a short call | An assistant that answers chats and calls when they're unavailable |
 | Answers in their own language, day or night | Automatic hearing, appointment and document reminders |
-| Plain-language guides to Indian law | Case memory that never forgets a detail |
+| Plain-language guides to Indian law | Searchable case history and summaries |
 
 ---
 
@@ -55,13 +55,15 @@ Legal AI fixes both sides:
 - **Switch without starting over**: ask to move to another lawyer or the support team; your messages, documents, calls and case details go with you.
 - **Book meetings**: pick a free slot for a phone call, video call or office visit; it lands in both calendars.
 - **Track your case**: see the current stage of your matter on the real Indian court process (for example FIR → bail → chargesheet → trial, or a Section 138 cheque-bounce complaint), what it means, and what comes next.
-- **Hearings and to-dos**: upcoming hearings with court and hall number, and the documents or payments your lawyer needs from you.
+- Open **To do** to see requests across your cases, filter by deadline, upload a requested document or reopen a completed task. **Hearing prep** shows attendance and pending requests for the next 14 days.
 - **Reminders that reach you**: a message or a short automated call before each hearing and appointment, with what to carry.
 - **Documents that read themselves**: upload an FIR, notice or court order (PDF, photo or scan) and key dates, case numbers, sections and amounts are picked out for you.
 - **Know your rights**: practical guides on bail, arrest rights, divorce, tenancy, consumer complaints, cyber fraud and more, updated for the new BNS, BNSS and BSA, with old-to-new section mapping.
 
 ### For lawyers
 
+- Open **Tasks** to search practice work and client requests, review overdue items and send a request directly from a hearing. **Hearing prep** flags calendar overlaps, outstanding documents and tasks due at or after the hearing. Times use IST.
+- Check an extracted hearing date against the linked source file and enter a time before saving. Rescheduling a hearing leaves task deadlines for you to review.
 - **Practice dashboard**: today's agenda, the next seven days, open tasks, active cases and one-tap availability (Available / In court / Away).
 - **Consultation inbox**: new enquiries from the directory in one place. Accept with a welcome message, decline with a reason, or add clients yourself with a secure invitation link.
 - **Clients and cases**: open a case from a catalogue of Indian case types (bail, criminal trial, Section 138, mutual-consent divorce, MACT claim, consumer complaint, writ, partition suit, and more). Each type comes with its court type and step-by-step process track.
@@ -157,8 +159,8 @@ Press **⌘ J** (Mac) or **Ctrl J** (Windows/Linux), or click **Ask Legal AI** i
 ## Privacy and safety
 
 - Clients see only their own matters; each practice's data is fully separated.
-- Everything clients and lawyers share - messages, documents, voice notes, call transcripts, notes and drafts - is encrypted when stored, and calls are encrypted while they travel.
-- Documents are private by default and served through short-lived links; Aadhaar numbers in uploads are masked.
+- Stored message bodies, uploaded files, voice notes, call transcripts, case notes and draft bodies are encrypted. Searchable metadata such as names, identifiers and task titles remains readable in the database. Calls use encrypted transport.
+- Document links grant temporary access to anyone holding the link. Aadhaar-like numbers are masked in extracted text. Review original files separately before sharing.
 - The assistant shares facts from the lawyer's records and general legal information only. Anything needing legal judgement goes to the lawyer.
 - Every assistant action is logged for the lawyer.
 - AI models run locally by default, so case data does not leave your infrastructure.
@@ -172,6 +174,7 @@ Full technical documentation is in [`docs/`](docs/README.md):
 
 | Document | Contents |
 |---|---|
+| [Product review](docs/product-review.md) | Competitors, design decisions, local measurements and launch gates |
 | [Architecture](docs/architecture.md) | System design, tech stack, runtime components, folder structure, security model |
 | [API](docs/api.md) | REST and WebSocket reference |
 | [Database](docs/database.md) | Schema, relationships and indexes |
@@ -214,9 +217,17 @@ cd frontend && npm install && npm run dev                               # http:/
 
 **Tests**
 
+Use a disposable seeded stack. The API and browser journeys create accounts, messages, files and tasks. Run the suites sequentially to stay within local rate limits. See [verification](docs/operations.md#testing--verification) for prerequisites.
+
 ```bash
-docker compose exec api python tests/smoke_api.py      # API checks across every feature
-cd e2e && npm install && npx playwright install chromium
+docker compose exec -T -e LEGALAI_TEST_DB=1 api python -m pytest -q -p no:cacheprovider -o asyncio_default_fixture_loop_scope=function
+docker compose exec api python tests/smoke_api.py
+npm ci --prefix frontend
+cd e2e && npm ci && npx playwright install chromium
+npm run early-access
+BASE=http://localhost:5180 npm run session
+BASE=http://localhost:5180 CHECK_EXTRACTION=1 npm run tasks
+BASE=http://localhost:5180 npm run overflow
 BASE=http://localhost:5180 npm run pages                # every page as guest, lawyer and client (desktop + mobile)
 BASE=http://localhost:5180 npm run live                 # two browsers: live chat, voice call, video call with screen sharing + transcript, assistant call
 BASE=http://localhost:5180 npm run motion               # scroll-linked 3D landing pages (desktop, mobile, dark, reduced motion)

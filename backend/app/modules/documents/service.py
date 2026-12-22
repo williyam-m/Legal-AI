@@ -149,6 +149,9 @@ async def _resolve_target(
             case_id = conv.case_id
     if case_id:
         case = await get_case_for(db, principal, case_id)
+        if conv and (conv.tenant_id != case.tenant_id or conv.client_id != case.client_id
+                     or (conv.case_id and conv.case_id != case.id)):
+            raise bad_request("Choose a conversation for this case.")
         return case.tenant_id, case, case.client_id, case.lead_lawyer_id, conv
     if conv is not None:
         return conv.tenant_id, None, conv.client_id, conv.lawyer_id, conv
@@ -197,23 +200,33 @@ async def upload(
 
     task = None
     if task_id:
-        task = await db.get(CaseTask, task_id)
+        task = await db.get(CaseTask, task_id, with_for_update=True)
         if task is None or (not principal.is_lawyer and (task.client_id != principal.id or task.assignee != "client")):
             raise not_found("Request")
         if principal.is_lawyer and task.tenant_id != principal.tenant_id:
             raise not_found("Request")
+        if task.status != "open" or task.kind != "document":
+            raise bad_request("Choose an open document request.")
+        if (case_id and case_id != task.case_id) or (client_id and client_id != task.client_id):
+            raise bad_request("Choose the matching case and client for this request.")
         case_id = case_id or task.case_id
         client_id = client_id or task.client_id
         if case_id is None and conversation_id is None and not principal.is_lawyer:
             lawyer_id = lawyer_id or await db.scalar(
                 select(Engagement.lawyer_id).where(
                     Engagement.tenant_id == task.tenant_id, Engagement.client_id == principal.id,
+                    Engagement.status == "active",
                 ).order_by(Engagement.created_at.desc()).limit(1)
             )
 
     tenant_id, case, client_id, owner_lawyer_id, conv = await _resolve_target(
         db, principal, case_id=case_id, client_id=client_id, conversation_id=conversation_id, lawyer_id=lawyer_id
     )
+    if task and (task.tenant_id != tenant_id or task.client_id != client_id
+                 or task.case_id != (case.id if case else None)):
+        raise bad_request("Choose the matching case and client for this request.")
+    if conv and visibility == "internal":
+        raise bad_request("Internal documents cannot be posted to a conversation.")
     if not principal.is_lawyer:
         visibility = "client"  # anything a client shares is visible to them
     original = clip((filename or f"document{ext}").replace("/", "_").replace("\\", "_"), 255)
@@ -231,6 +244,7 @@ async def upload(
 
     if task is not None:
         task.document_id = doc.id
+        await db.flush()
         if task.status == "open" and task.assignee == "client" and not principal.is_lawyer:
             from app.modules.cases.schemas import TaskUpdate
             from app.modules.cases.service import update_task
@@ -336,7 +350,7 @@ async def _suggest_next_date(db: AsyncSession, doc: Document, fields: dict[str, 
         db, case.lead_lawyer_id, kind="document.next_date",
         title=f"Next date found: {fmt_date(upcoming[0])}",
         body=f"In \"{doc.title or doc.original_name}\" for {case.title}. Add it as a hearing?",
-        link=f"/lawyer/cases/{case.id}?hearing={upcoming[0].isoformat()}", tenant_id=case.tenant_id,
+        link=f"/lawyer/cases/{case.id}?hearing={upcoming[0].isoformat()}&document={doc.id}", tenant_id=case.tenant_id,
     )
 
 
@@ -358,6 +372,8 @@ async def update(db: AsyncSession, principal: Any, doc: Document, changes: dict[
                 case = await db.get(Case, changes["case_id"])
                 if case is None or case.tenant_id != principal.tenant_id:
                     raise not_found("Case")
+                if doc.client_id and doc.client_id != case.client_id:
+                    raise bad_request("Choose a case for the same client.")
                 doc.case_id, doc.client_id = case.id, case.client_id
     await db.flush()
     memory.index_after_commit(db, "document", doc.id)

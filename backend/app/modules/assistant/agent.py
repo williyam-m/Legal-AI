@@ -206,13 +206,6 @@ def when_text(dt: datetime, ctx: Ctx, *, with_year: bool = False) -> str:
     return f"{local:%a}, {local.day} {local:%b}{year}, {clock}"
 
 
-def date_text(dt: datetime, ctx: Ctx) -> str:
-    local = to_ist(dt)
-    if ctx.on_call:
-        return f"{local:%A}, {local.day} {local:%B}"
-    return f"{local:%a}, {local.day} {local:%b}"
-
-
 def options(items: list[str], ctx: Ctx) -> str:
     if ctx.on_call:
         if len(items) == 1:
@@ -614,13 +607,13 @@ async def case_info(state: AgentState, config: RunnableConfig) -> AgentState:
         tasks = (await db.scalars(
             select(CaseTask).where(
                 CaseTask.tenant_id == ctx.tenant_id, CaseTask.client_id == ctx.client.id,
-                CaseTask.assignee == "client", CaseTask.status == "open",
+                CaseTask.assignee == "client", CaseTask.status == "open", CaseTask.kind == "document",
             ).order_by(CaseTask.due_at.asc().nulls_last())
         )).all()
         if not tasks:
             return {"reply": "There are no pending requests from your lawyer right now. If you'd like to share "
                              "something, attach it here and they'll be notified."}
-        items = [t.title + (f" (by {date_text(t.due_at, ctx)})" if t.due_at else "") for t in tasks[:5]]
+        items = [t.title + (f" (by {when_text(t.due_at, ctx)})" if t.due_at else "") for t in tasks[:5]]
         await _log(db, ctx, "shared_documents", f"Reminded {ctx.client.full_name} of {len(tasks)} pending request(s)")
         if ctx.on_call:
             return {"reply": f"{ctx.lawyer_name} is waiting for: {options(items, ctx)}. You can upload them in the app."}

@@ -1,37 +1,65 @@
+import { lazy, Suspense } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import PublicLayout from './components/PublicLayout'
-import Shell from './components/Shell'
 import { Empty, PageLoader } from './components/ui'
 import { homeFor, isPractice, useAuth } from './lib/auth'
-import { ClientHome, MyLawyers } from './pages/client/ClientPages'
-import AssistantSettings from './pages/lawyer/AssistantSettings'
-import { ClientDetail, ClientsList } from './pages/lawyer/Clients'
-import LawyerHome from './pages/lawyer/LawyerHome'
-import { ClientDrafts, ClientDraftView, DraftEditor, DraftsPage, NewDraft } from './pages/lawyer/Drafts'
-import { AccountSettings, CallsPage, DocumentsPage, LawyerProfileSettings } from './pages/lawyer/LawyerMisc'
-import Research from './pages/lawyer/Research'
-import { AnalysisView, ReviewPage } from './pages/lawyer/Review'
-import Requests from './pages/lawyer/Requests'
-import TeamPage from './pages/lawyer/Team'
 import { AcceptInvite, SignIn, SignUp } from './pages/public/Auth'
 import ForClients from './pages/public/ForClients'
 import ForLawyers from './pages/public/ForLawyers'
 import Home from './pages/public/Home'
-import CalendarPage from './pages/shared/Calendar'
-import CaseDetail from './pages/shared/CaseDetail'
-import Cases from './pages/shared/Cases'
 import Directory from './pages/shared/Directory'
 import { GuideDetail, GuidesList } from './pages/shared/Guides'
 import LawyerProfile from './pages/shared/LawyerProfile'
-import Messages from './pages/shared/Messages'
+
+// Keep practice tools, calling and client pages out of the public landing bundle.
+const namedPage = (load, name) => lazy(() => load().then((mod) => ({ default: mod[name] })))
+const TaskWorkspace = lazy(() => import('./pages/shared/TaskWorkspace'))
+const Shell = lazy(() => import('./components/Shell'))
+const loadClientPages = () => import('./pages/client/ClientPages')
+const ClientHome = namedPage(loadClientPages, 'ClientHome')
+const MyLawyers = namedPage(loadClientPages, 'MyLawyers')
+const AssistantSettings = lazy(() => import('./pages/lawyer/AssistantSettings'))
+const loadClients = () => import('./pages/lawyer/Clients')
+const ClientDetail = namedPage(loadClients, 'ClientDetail')
+const ClientsList = namedPage(loadClients, 'ClientsList')
+const LawyerHome = lazy(() => import('./pages/lawyer/LawyerHome'))
+const loadDrafts = () => import('./pages/lawyer/Drafts')
+const ClientDrafts = namedPage(loadDrafts, 'ClientDrafts')
+const ClientDraftView = namedPage(loadDrafts, 'ClientDraftView')
+const DraftEditor = namedPage(loadDrafts, 'DraftEditor')
+const DraftsPage = namedPage(loadDrafts, 'DraftsPage')
+const NewDraft = namedPage(loadDrafts, 'NewDraft')
+const loadLawyerMisc = () => import('./pages/lawyer/LawyerMisc')
+const AccountSettings = namedPage(loadLawyerMisc, 'AccountSettings')
+const CallsPage = namedPage(loadLawyerMisc, 'CallsPage')
+const DocumentsPage = namedPage(loadLawyerMisc, 'DocumentsPage')
+const LawyerProfileSettings = namedPage(loadLawyerMisc, 'LawyerProfileSettings')
+const Research = lazy(() => import('./pages/lawyer/Research'))
+const loadReview = () => import('./pages/lawyer/Review')
+const AnalysisView = namedPage(loadReview, 'AnalysisView')
+const ReviewPage = namedPage(loadReview, 'ReviewPage')
+const Requests = lazy(() => import('./pages/lawyer/Requests'))
+const TeamPage = lazy(() => import('./pages/lawyer/Team'))
+const CalendarPage = lazy(() => import('./pages/shared/Calendar'))
+const CaseDetail = lazy(() => import('./pages/shared/CaseDetail'))
+const Cases = lazy(() => import('./pages/shared/Cases'))
+const Messages = lazy(() => import('./pages/shared/Messages'))
 
 function RequireRole({ role, children }) {
-  const { user, ready } = useAuth()
+  const { user, ready, sessionError } = useAuth()
   const location = useLocation()
   if (!ready) return <div className="page"><PageLoader /></div>
+  if (!user && sessionError) return (
+    <div className="page">
+      <Empty title="Couldn’t restore your session"
+        action={<button className="btn btn-primary" onClick={() => window.location.reload()}>Try again</button>}>
+        {sessionError.message}
+      </Empty>
+    </div>
+  )
   if (!user) return <Navigate to={`/signin?next=${encodeURIComponent(location.pathname + location.search)}`} replace />
   if (role === 'lawyer' ? !isPractice(user) : user.role !== role) return <Navigate to={homeFor(user)} replace />
-  return children
+  return <Suspense fallback={<div className="page"><PageLoader /></div>}>{children}</Suspense>
 }
 
 function GuestOnly({ children }) {
@@ -66,6 +94,7 @@ export default function App() {
         <Route path="team" element={<TeamPage />} />
         <Route path="cases" element={<Cases />} />
         <Route path="cases/:caseId" element={<CaseDetail />} />
+        <Route path="tasks" element={<TaskWorkspace />} />
         <Route path="calendar" element={<CalendarPage />} />
         <Route path="messages" element={<Messages />} />
         <Route path="calls" element={<CallsPage />} />
@@ -90,6 +119,7 @@ export default function App() {
         <Route path="lawyers" element={<MyLawyers />} />
         <Route path="cases" element={<Cases />} />
         <Route path="cases/:caseId" element={<CaseDetail />} />
+        <Route path="tasks" element={<TaskWorkspace />} />
         <Route path="calendar" element={<CalendarPage />} />
         <Route path="messages" element={<Messages />} />
         <Route path="documents" element={<DocumentsPage />} />

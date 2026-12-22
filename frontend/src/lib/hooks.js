@@ -2,30 +2,40 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api'
 
 /** Load data from the API; `reload()` refetches, `setData` allows optimistic updates. */
-export function useApi(path, { query, enabled = true, deps = [] } = {}) {
+export function useApi(path, { query, body, enabled = true, deps = [] } = {}) {
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
   const [loading, setLoading] = useState(Boolean(enabled && path))
-  const key = JSON.stringify([path, query, enabled, ...deps])
-  const seq = useRef(0)
+  const key = JSON.stringify([path, query, body, enabled, ...deps])
+  const request = useRef(null)
+  const activeKey = useRef(key)
 
   const load = useCallback(async ({ quiet = false } = {}) => {
+    if (key !== activeKey.current) return null
+    request.current?.abort()
     if (!enabled || !path) { setLoading(false); return null }
-    const mine = ++seq.current
+    const controller = new AbortController()
+    request.current = controller
     if (!quiet) setLoading(true)
     try {
-      const result = await api(path, { query })
-      if (mine === seq.current) { setData(result); setError(null) }
+      const result = await api(path, { query, body, method: body ? 'POST' : 'GET', signal: controller.signal })
+      if (controller.signal.aborted) return null
+      setData(result)
+      setError(null)
       return result
     } catch (e) {
-      if (mine === seq.current) setError(e)
+      if (!controller.signal.aborted) setError(e)
       return null
     } finally {
-      if (mine === seq.current) setLoading(false)
+      if (!controller.signal.aborted) setLoading(false)
     }
   }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    activeKey.current = key
+    load()
+    return () => { activeKey.current = null; request.current?.abort() }
+  }, [key, load])
   return { data, error, loading, reload: (opts) => load({ quiet: true, ...opts }), setData }
 }
 

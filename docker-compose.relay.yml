@@ -1,0 +1,26 @@
+# Local two-browser tests only. Both peers connect over TCP through the same relay.
+# The container's UDP relay sockets stay inside the Compose network.
+services:
+  localrelay:
+    image: coturn/coturn:4.6.3
+    ports:
+      - "127.0.0.1:13478:3478/tcp"
+    command:
+      - --log-file=stdout
+      - --no-cli
+      - --no-tls
+      - --no-dtls
+      - --no-multicast-peers
+      - --realm=localhost
+      - --fingerprint
+      - --use-auth-secret
+      - --static-auth-secret=${LOCAL_RELAY_SECRET:?Set a temporary LOCAL_RELAY_SECRET}
+  api:
+    environment:
+      STUN_URLS: ""
+      TURN_URLS: "turn:127.0.0.1:13478?transport=tcp"
+      TURN_STATIC_AUTH_SECRET: "${LOCAL_RELAY_SECRET:?Set a temporary LOCAL_RELAY_SECRET}"
+      TURN_USERNAME: ""
+      TURN_CREDENTIAL: ""
+      METERED_DOMAIN: ""
+      METERED_API_KEY: ""

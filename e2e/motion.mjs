@@ -4,7 +4,7 @@ import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
 
 const BASE = process.env.BASE || 'http://localhost:5180'
-const OUT = 'shots/motion'
+const OUT = (process.env.SHOTS || 'shots') + '/motion'
 mkdirSync(OUT, { recursive: true })
 const problems = []
 const fail = (m) => { problems.push(m); console.log('FAIL', m) }

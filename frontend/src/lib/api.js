@@ -22,19 +22,38 @@ const HINT = 'legalai.session'
 export const markSession = (on) => { try { if (on) localStorage.setItem(HINT, '1'); else localStorage.removeItem(HINT) } catch { /* private mode */ } }
 const hasSessionHint = () => { try { return localStorage.getItem(HINT) === '1' } catch { return true } }
 
+let refreshError = null
+export const getRefreshError = () => refreshError
+
+async function rotateSession() {
+  try {
+    const res = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'include' })
+    if (!res.ok) {
+      if (res.status !== 401 && res.status !== 403) throw await toError(res)
+      accessToken = null
+      markSession(false)
+      refreshError = null
+      return null
+    }
+    const data = await res.json()
+    accessToken = data.access_token
+    markSession(true)
+    refreshError = null
+    return data
+  } catch (err) {
+    // A temporary outage or rate limit is not an invalidated refresh cookie.
+    refreshError = err instanceof ApiError ? err : new ApiError(0, 'network', 'Could not reach the server.')
+    return null
+  }
+}
+
 export function refreshSession({ initial = false } = {}) {
   if (initial && !hasSessionHint()) return Promise.resolve(null)
   if (!refreshing) {
-    refreshing = fetch('/api/auth/refresh', { method: 'POST', credentials: 'include' })
-      .then(async (res) => {
-        if (!res.ok) { await res.text().catch(() => {}); accessToken = null; markSession(false); return null }
-        const data = await res.json()
-        accessToken = data.access_token
-        markSession(true)
-        return data
-      })
-      .catch(() => null)
-      .finally(() => { setTimeout(() => { refreshing = null }, 0) })
+    // Concurrent tabs share a single rotating cookie. Serialize refreshes to prevent replay detection.
+    const locks = navigator.locks
+    const pending = locks ? locks.request('legalai-session-refresh', rotateSession) : rotateSession()
+    refreshing = pending.finally(() => { refreshing = null })
   }
   return refreshing
 }
@@ -84,6 +103,7 @@ export async function api(path, { method = 'GET', body, form, query, signal, kee
     await res.text().catch(() => {}) // release the first response before retrying
     const session = await refreshSession()
     if (session) res = await send()
+    else if (refreshError) throw refreshError
     else if (accessToken === null && expiredHandler) expiredHandler()
   }
   if (raw) {

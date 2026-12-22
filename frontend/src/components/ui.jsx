@@ -18,7 +18,7 @@ export function ToastProvider({ children }) {
   const [items, setItems] = useState([])
   const push = useCallback((message, { error = false, ms = 3200 } = {}) => {
     const id = Math.random().toString(36).slice(2)
-    setItems((xs) => [...xs, { id, message, error }])
+    setItems((xs) => [...xs.slice(-1), { id, message, error }])
     setTimeout(() => setItems((xs) => xs.filter((x) => x.id !== id)), ms)
   }, [])
   return (
@@ -26,7 +26,7 @@ export function ToastProvider({ children }) {
       {children}
       <div className="toasts" role="status" aria-live="polite">
         {items.map((t) => (
-          <div key={t.id} className="toast">{t.error ? <AlertCircle /> : <Check />}<span>{t.message}</span></div>
+          <div key={t.id} className={t.error ? 'toast error' : 'toast'}>{t.error ? <AlertCircle /> : <Check />}<span>{t.message}</span></div>
         ))}
       </div>
     </ToastContext.Provider>
@@ -36,19 +36,44 @@ export const useToast = () => useContext(ToastContext)
 
 /* ---------------------------------------------------------------- overlays */
 export function Modal({ title, onClose, children, footer, wide = false }) {
+  const dialog = useRef(null)
+  const close = useRef(onClose)
+  close.current = onClose
   useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') onClose?.() }
+    const previous = document.activeElement
+    const node = dialog.current
+    const focusable = () => Array.from(node.querySelectorAll(
+      'button:enabled, a[href], input:enabled, select:enabled, textarea:enabled, [tabindex="0"]',
+    )).filter((el) => el.getClientRects().length)
+    node.focus()
+    const onKey = (e) => {
+      if (node !== Array.from(document.querySelectorAll('.modal[role="dialog"]')).at(-1)) return
+      if (e.key === 'Escape') close.current?.()
+      if (e.key !== 'Tab') return
+      const fields = focusable()
+      const first = fields[0] || node
+      const last = fields.at(-1) || node
+      if (!fields.includes(document.activeElement) || document.activeElement === (e.shiftKey ? first : last)) {
+        e.preventDefault()
+        const next = e.shiftKey ? last : first
+        next.focus()
+      }
+    }
     document.addEventListener('keydown', onKey)
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'
-    return () => { document.removeEventListener('keydown', onKey); document.body.style.overflow = prev }
-  }, [onClose])
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.body.style.overflow = prev
+      previous?.focus({ preventScroll: true })
+    }
+  }, [])
   return createPortal(
     <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose?.() }}>
-      <div className={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
+      <div className={`modal ${wide ? 'wide' : ''}`} ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title}>
         <div className="modal-head">
           <h3>{title}</h3>
-          <button className="btn btn-ghost btn-icon btn-sm" onClick={onClose} aria-label="Close"><X /></button>
+          <button className="btn btn-ghost btn-icon btn-sm" onClick={onClose} disabled={!onClose} aria-label="Close"><X /></button>
         </div>
         <div className="modal-body">{children}</div>
         {footer && <div className="modal-foot">{footer}</div>}
@@ -81,9 +106,9 @@ export function Popover({ open, onClose, children, className = '', style }) {
     if (!open) return undefined
     const onDown = (e) => { if (ref.current && !ref.current.contains(e.target)) onClose() }
     const onKey = (e) => { if (e.key === 'Escape') onClose() }
-    setTimeout(() => document.addEventListener('mousedown', onDown), 0)
+    const timer = setTimeout(() => document.addEventListener('mousedown', onDown), 0)
     document.addEventListener('keydown', onKey)
-    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey) }
+    return () => { clearTimeout(timer); document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey) }
   }, [open, onClose])
   if (!open) return null
   return <div ref={ref} className={`menu ${className}`} style={style}>{children}</div>
@@ -108,7 +133,7 @@ export function PageLoader() {
   return (
     <div className="col gap-12" aria-busy="true">
       <div className="skeleton" style={{ height: 28, width: 220 }} />
-      <div className="skeleton" style={{ height: 16, width: 320 }} />
+      <div className="skeleton" style={{ height: 16, width: 320, maxWidth: '100%' }} />
       <div className="grid-3 mt-16">
         {[0, 1, 2].map((i) => <div key={i} className="skeleton" style={{ height: 110 }} />)}
       </div>

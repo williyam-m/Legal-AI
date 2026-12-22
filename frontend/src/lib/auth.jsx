@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
-import { api, markSession, onSessionExpired, refreshSession, setToken } from './api'
+import { api, getRefreshError, markSession, onSessionExpired, refreshSession, setToken } from './api'
 import { rt } from './realtime'
 
 const AuthContext = createContext(null)
@@ -7,10 +7,14 @@ const AuthContext = createContext(null)
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
   const [ready, setReady] = useState(false)
+  const [sessionError, setSessionError] = useState(null)
 
   useEffect(() => {
     onSessionExpired(() => { setToken(null); setUser(null); markSession(false) })
-    refreshSession({ initial: true }).then((s) => { if (s) setUser(s.user) }).finally(() => setReady(true))
+    refreshSession({ initial: true }).then((s) => {
+      if (s) setUser(s.user)
+      else setSessionError(getRefreshError())
+    }).finally(() => setReady(true))
   }, [])
 
   // Live connection + proactive token refresh while signed in.
@@ -21,11 +25,12 @@ export function AuthProvider({ children }) {
     return () => { clearInterval(timer); rt.stop() }
   }, [user?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const start = useCallback((data) => { setToken(data.access_token); markSession(true); setUser(data.user); return data.user }, [])
+  const start = useCallback((data) => { setToken(data.access_token); markSession(true); setSessionError(null); setUser(data.user); return data.user }, [])
 
   const value = useMemo(() => ({
     user,
     ready,
+    sessionError,
     // Lawyers and support staff share the practice workspace.
     isLawyer: user?.role === 'lawyer' || user?.role === 'staff',
     isStaff: user?.role === 'staff',
@@ -42,7 +47,7 @@ export function AuthProvider({ children }) {
     },
     refreshUser: async () => setUser(await api('/auth/me')),
     setUser,
-  }), [user, ready, start])
+  }), [user, ready, sessionError, start])
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

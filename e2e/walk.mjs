@@ -3,7 +3,7 @@ import { chromium } from 'playwright'
 import fs from 'node:fs'
 
 const BASE = process.env.BASE || 'http://localhost:5181'
-const OUT = new URL('./shots', import.meta.url).pathname
+const OUT = process.env.SHOTS || new URL('./shots', import.meta.url).pathname
 fs.mkdirSync(OUT, { recursive: true })
 const problems = []
 
@@ -46,7 +46,7 @@ try {
   const lc = await browser.newContext({ viewport: { width: 1360, height: 860 }, permissions: ['microphone'] })
   const l = await lc.newPage(); await watch(l, 'lawyer')
   await signIn(l, 'karthik.subramanian@demo.legalai.in')
-  for (const [path, name] of [['/lawyer', 'home'], ['/lawyer/requests', 'requests'], ['/lawyer/clients', 'clients'], ['/lawyer/team', 'team'], ['/lawyer/cases', 'cases'], ['/lawyer/calendar', 'calendar'], ['/lawyer/messages', 'messages'], ['/lawyer/calls', 'calls'], ['/lawyer/documents', 'documents'], ['/lawyer/assistant', 'assistant'], ['/lawyer/assistant?tab=reminders', 'assistant-reminders'], ['/lawyer/assistant?tab=activity', 'assistant-activity'], ['/lawyer/guides', 'guides'], ['/lawyer/profile', 'profile'], ['/lawyer/drafts', 'drafts'], ['/lawyer/drafts/new', 'drafts-new'], ['/lawyer/review', 'review'], ['/lawyer/research', 'research']]) {
+  for (const [path, name] of [['/lawyer', 'home'], ['/lawyer/requests', 'requests'], ['/lawyer/clients', 'clients'], ['/lawyer/team', 'team'], ['/lawyer/cases', 'cases'], ['/lawyer/tasks', 'tasks'], ['/lawyer/tasks?view=hearings', 'prep'], ['/lawyer/calendar', 'calendar'], ['/lawyer/messages', 'messages'], ['/lawyer/calls', 'calls'], ['/lawyer/documents', 'documents'], ['/lawyer/assistant', 'assistant'], ['/lawyer/assistant?tab=reminders', 'assistant-reminders'], ['/lawyer/assistant?tab=activity', 'assistant-activity'], ['/lawyer/guides', 'guides'], ['/lawyer/profile', 'profile'], ['/lawyer/drafts', 'drafts'], ['/lawyer/drafts/new', 'drafts-new'], ['/lawyer/review', 'review'], ['/lawyer/research', 'research']]) {
     await l.goto(BASE + path, { waitUntil: 'networkidle' }); await shot(l, `lawyer-${name}`)
   }
   await l.goto(`${BASE}/lawyer/cases`, { waitUntil: 'networkidle' }); await l.click('.card-link >> nth=0'); await l.waitForURL(/cases\/[0-9a-f-]{36}/); await shot(l, 'lawyer-case')
@@ -117,7 +117,7 @@ try {
   const cc = await browser.newContext({ viewport: { width: 1360, height: 860 } })
   const c = await cc.newPage(); await watch(c, 'client')
   await signIn(c, 'ravi.kumar@demo.legalai.in')
-  for (const [path, name] of [['/client', 'home'], ['/client/find-lawyer', 'find'], ['/client/lawyers', 'lawyers'], ['/client/cases', 'cases'], ['/client/calendar', 'calendar'], ['/client/messages', 'messages'], ['/client/documents', 'documents'], ['/client/guides', 'guides'], ['/client/settings', 'settings']]) {
+  for (const [path, name] of [['/client', 'home'], ['/client/find-lawyer', 'find'], ['/client/lawyers', 'lawyers'], ['/client/cases', 'cases'], ['/client/tasks', 'tasks'], ['/client/tasks?view=hearings', 'prep'], ['/client/calendar', 'calendar'], ['/client/messages', 'messages'], ['/client/documents', 'documents'], ['/client/guides', 'guides'], ['/client/settings', 'settings']]) {
     await c.goto(BASE + path, { waitUntil: 'networkidle' }); await shot(c, `client-${name}`)
   }
   await c.goto(`${BASE}/client/cases`, { waitUntil: 'networkidle' }); await c.click('.card-link >> nth=0'); await shot(c, 'client-case')
@@ -148,3 +148,4 @@ try {
   await browser.close()
 }
 console.log(problems.length ? problems.join('\n') : 'NO PROBLEMS')
+process.exitCode = problems.length ? 1 : 0

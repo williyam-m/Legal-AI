@@ -6,7 +6,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Query
 from fastapi.responses import RedirectResponse, Response
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
 
 from app.core.config import settings
@@ -57,11 +57,7 @@ class EventUpdate(BaseModel):
     meeting_mode: Mode | None = None
     status: Literal["confirmed", "tentative"] | None = None
 
-    @model_validator(mode="after")
-    def _tz(self) -> "EventUpdate":
-        self.starts_at = ensure_aware(self.starts_at)
-        self.ends_at = ensure_aware(self.ends_at)
-        return self
+    _times = field_validator("starts_at", "ends_at")(ensure_aware)
 
 
 class Cancel(BaseModel):
