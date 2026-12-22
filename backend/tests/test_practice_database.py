@@ -185,3 +185,96 @@ async def test_court_reviews_are_explicit_and_idempotent(matter, monkeypatch):
     with pytest.raises(AppError):
         await schedule(19)
     assert len((await db.scalars(hearings)).all()) == 1
+
+
+async def test_library_topics_comparison_and_cross_references(matter, monkeypatch):
+    from sqlalchemy import select
+    from app.modules.notifications.models import Notification
+    from app.modules.studio import library
+
+    db, lawyer, client, _ = matter
+
+    async def flush(session):
+        await session.flush()
+
+    async def allow(*args):
+        pass
+
+    monkeypatch.setattr(authorities, "commit", flush)
+    monkeypatch.setattr(library, "commit", flush)
+    monkeypatch.setattr(library, "hit", allow)
+    lawyer.member_role = "owner"
+    db.add(TenantMember(user_id=lawyer.id, tenant_id=lawyer.tenant_id))
+    saved = await library.follow(library.Topic(query="appeal deadline"), lawyer, db)
+    with pytest.raises(AppError):
+        await library.follow(library.Topic(query="Appeal   deadline"), lawyer, db)
+
+    def article(citation, region, text):
+        return authorities.Publication(citation=citation, title="Sample decision", jurisdiction=region,
+                                       source_url="https://example.org/", as_of=date(2025, 4, 12),
+                                       kind="judgment", body=text)
+
+    items = [article("2015 INSC 42", "One", "The deadline for appeal is stated here."),
+             article("2025 INSC 10", "Two", "See 2015 INSC 42 for the appeal deadline."),
+             article("2021 INSC 11", "Two", "Other text citing 2015 INSC 421.")]
+    await authorities.add_sources(authorities.ImportBatch(sources=items), lawyer, db)
+    notices = (await db.scalars(select(Notification).where(
+        Notification.user_id == lawyer.id, Notification.kind == "library.match"))).all()
+    assert len(notices) == 1 and "deadline" not in notices[0].body
+    first = (await authorities.lookup(db, lawyer.tenant_id, "2015 INSC 42"))[0]
+    related = await library.linked(first.id, lawyer, db)
+    assert [r["citation"] for r in related["incoming"]] == ["2025 INSC 10"]
+    second_id = related["incoming"][0]["id"]
+    assert (await library.linked(second_id, lawyer, db))["outgoing"][0]["id"] == first.id
+    body = library.Survey(query="appeal deadline", jurisdictions=["one", "Two", "Three"])
+    assert [len(g["items"]) for g in await library.compare(body, lawyer, db)] == [1, 1, 0]
+    assert (await library.compare(body, lawyer, db, True)).body.startswith(b"PK")
+    outsider = Principal(lawyer.user, uuid.uuid4())
+    assert await library.topics(outsider, db) == []
+    with pytest.raises(AppError):
+        await library.linked(first.id, outsider, db)
+    with pytest.raises(AppError):
+        await library.unfollow(saved["id"], outsider, db)
+    await library.unfollow(saved["id"], lawyer, db)
+    assert not await library.topics(lawyer, db)
+
+
+async def test_hearing_plan_conflicts_and_source_verification(matter, monkeypatch):
+    from app.modules.studio import proof
+
+    db, lawyer, client, case = matter
+
+    async def flush(session):
+        await session.flush()
+
+    async def allow(*args):
+        pass
+
+    monkeypatch.setattr(proof, "commit", flush)
+    monkeypatch.setattr(proof, "hit", allow)
+    monkeypatch.setattr(files.storage, "save_bytes", lambda *a, **kw: "declaration.txt")
+    doc = await files.upload(db, client, case_id=case.id, data=b"Exhibit", filename="declaration.txt")
+    doc.status = "ready"
+    doc.text_content = "The witness confirmed\nreceipt of the transfer."
+    await db.flush()
+    excerpt = await proof.find(case.id, proof.Find(document_id=doc.id, phrase="CONFIRMED"), lawyer, db)
+    assert len(excerpt) == 1
+    line = dict(document_id=doc.id, position="supports", quote="Another statement.")
+    item = dict(issue="Receipt of the transfer", evidence=[line], witness="Recipient")
+    with pytest.raises(AppError):
+        await proof.save(case.id, proof.Plan(items=[item], revision=0), lawyer, db)
+    line["quote"] = excerpt[0]
+    request = proof.Plan(items=[item], revision=0)
+    result = await proof.save(case.id, request, lawyer, db)
+    assert result["items"][0]["evidence"][0]["verified"]
+    with pytest.raises(AppError) as conflict:
+        await proof.save(case.id, request, lawyer, db)
+    assert conflict.value.status_code == 409
+    with pytest.raises(AppError):
+        await proof.view(case.id, Principal(lawyer.user, uuid.uuid4()), db)
+    assert (await proof.view(case.id, lawyer, db, True)).body.startswith(b"PK")
+    await files.delete(db, client, doc)
+    assert not (await proof.view(case.id, lawyer, db))["items"][0]["evidence"][0]["verified"]
+    refreshed = proof.Plan(items=[item, {"issue": "Second issue"}], revision=1)
+    assert (await proof.save(case.id, refreshed, lawyer, db))["revision"] == 2
+    assert (await proof.save(case.id, proof.Plan(items=[], revision=2), lawyer, db))["revision"] == 3

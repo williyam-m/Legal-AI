@@ -1,6 +1,8 @@
 .record-files { display: grid; gap: 8px; max-height: 330px; overflow: auto; padding: 4px; }
 .record-files .check { min-width: 0; padding: 6px 0; overflow-wrap: anywhere; }
 .record-files .check span { min-width: 0; white-space: normal; }
+.library-compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(310px, 100%), 1fr)); gap: 16px; align-items: start; }
+.library-compare > * { min-width: 0; }
 .record-page { max-width: 1060px; overflow-wrap: anywhere; }
 .record-page .tabs { margin-bottom: 20px; }
 .record-filters { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 10px; }

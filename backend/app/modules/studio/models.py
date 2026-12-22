@@ -13,6 +13,23 @@ from app.core.database import Base, CreatedAt, UUIDPk
 from app.core.encrypted import EncryptedJSON, EncryptedText
 
 
+class CaseProof(Base):
+    __tablename__ = "case_proof"
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"), primary_key=True)
+    revision: Mapped[int]
+    items: Mapped[list] = mapped_column(EncryptedJSON)
+    editor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    edited_at: Mapped[datetime]
+
+
+class LibraryTopic(UUIDPk, CreatedAt, Base):
+    __tablename__ = "library_topics"
+    __table_args__ = (Index("ix_library_topics_account", "tenant_id", "user_id"),)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    query: Mapped[str] = mapped_column(EncryptedText)
+
+
 class Authority(UUIDPk, CreatedAt, Base):
     """Published legal texts only. Confidential matter records belong in documents."""
 

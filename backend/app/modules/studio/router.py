@@ -18,7 +18,7 @@ from app.core.ratelimit import hit
 from app.core.realtime import json_default
 from app.core.text import clip
 from app.modules.india.catalog import LANGUAGES
-from app.modules.studio import authorities, drafting, evidence, research, review, signatures
+from app.modules.studio import authorities, drafting, evidence, library, proof, research, review, signatures
 from app.modules.studio import service as studio
 from app.modules.studio import templates as tpl
 from app.modules.studio import textops
@@ -26,6 +26,8 @@ from app.modules.studio.models import Draft, DraftTemplate, Playbook
 
 router = APIRouter(tags=["legal work"])
 router.include_router(authorities.router)
+router.include_router(library.router)
+router.include_router(proof.router)
 router.include_router(evidence.router)
 router.include_router(signatures.router)
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"

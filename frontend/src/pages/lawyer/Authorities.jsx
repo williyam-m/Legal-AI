@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, BookOpen, Download, ExternalLink, Plus, Search } from 'lucide-react'
+import { Compare, References, Topics } from '../../components/LibraryTools'
 import { SourcePicker, useSourceOptions } from '../../components/Workspace'
 import { Confirm, Empty, ErrorState, Field, Modal, PageLoader, Tabs, useToast } from '../../components/ui'
 import { useApi, useDebounced } from '../../lib/hooks'
@@ -71,7 +72,7 @@ function Publish({ onClose, onSave }) {
   </Modal>
 }
 
-function Reader({ id, onClose, onDelete, owner }) {
+function Reader({ id, onClose, onDelete, owner, open }) {
   const { data, error, reload } = useApi(`/authorities/${id}`)
   const [remove, setRemove] = useState(false)
   const [q, setQ] = useState('')
@@ -84,6 +85,7 @@ function Reader({ id, onClose, onDelete, owner }) {
       <p className="small muted">{data.jurisdiction} · {data.as_of} · Status entered by practice · {data.status}</p>
       <div className="row wrap between"><a className="btn btn-sm" href={data.source_url} target="_blank" rel="noreferrer">Original publication <ExternalLink /></a>
         {owner && <button className="btn btn-ghost btn-sm" onClick={() => setRemove(true)}>Remove source</button>}</div>
+      <References id={id} open={open} />
       <Field label="Find a provision or phrase"><input className="input" type="search" value={q} onChange={e => setQ(e.target.value)} /></Field>
       <p className="small muted">{results.length} matching paragraphs · Numbered by line in this edition</p>
       <div className="record-reading">{results.map(({ s, i }) => <p key={i}><small>{i + 1}</small>{s}</p>)}</div>
@@ -178,8 +180,12 @@ export default function Authorities() {
     <Link className="row link small" to="/lawyer/research"><ArrowLeft size={15} />Research</Link>
     <div className="page-head"><div><h1>Authority library</h1><p>Search published editions collected by your practice and compare them with your submissions.</p></div>
       {isOwner && <button className="btn btn-primary" onClick={() => setAdding(true)}><Plus />Add source</button>}</div>
-    <Tabs value={tab} onChange={setTab} tabs={[{ value: 'browse', label: 'Published law' }, { value: 'check', label: 'Citation check' }]} />
-    {tab === 'check' ? <CitationCheck open={open} /> : <div className="card card-pad col gap-16">
+    <Tabs value={tab} onChange={setTab} tabs={[{ value: 'browse', label: 'Published law' }, { value: 'check', label: 'Citation check' },
+      { value: 'compare', label: 'Compare' }, { value: 'topics', label: 'Saved topics' }]} />
+    {tab === 'topics' && <Topics search={q => { change({ q, jurisdiction: '', kind: '' }); setTab('browse') }} />}
+    {tab === 'compare' && <Compare open={open} />}
+    {tab === 'check' && <CitationCheck open={open} />}
+    {tab === 'browse' && <div className="card card-pad col gap-16">
       <div className="record-filters">
         <div className="input-icon"><Search /><input aria-label="Search library" type="search" className="input" maxLength={300} placeholder="Citation, title or keywords" value={filters.q} onChange={e => change({ q: e.target.value })} /></div>
         <select className="select" aria-label="Source type" value={filters.kind} onChange={e => change({ kind: e.target.value })}><option value="">All sources</option><option value="judgment">Judgments</option><option value="statute">Acts and sections</option></select>
@@ -200,6 +206,6 @@ export default function Authorities() {
       </div>
     </div>}
     {adding && <Publish onSave={refresh} onClose={() => setAdding(false)} />}
-    {params.get('id') && <Reader key={params.get('id')} id={params.get('id')} onClose={() => open(null)} onDelete={() => refresh(null)} owner={isOwner} />}
+    {params.get('id') && <Reader open={open} key={params.get('id')} id={params.get('id')} onClose={() => open(null)} onDelete={() => refresh(null)} owner={isOwner} />}
   </div>
 }

@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { ArrowDown, ArrowUp, Download, Files, Plus } from 'lucide-react'
 import { TaskModal } from '../../components/TaskTools'
-import { Empty, Field, Segmented, useToast } from '../../components/ui'
+import HearingPlan from './HearingPlan'
+import { Empty, Field, Tabs, useToast } from '../../components/ui'
 import { api, downloadFile } from '../../lib/api'
 import '../../styles/records.css'
 
@@ -72,8 +73,10 @@ export default function Evidence({ matter, reload, onFiles }) {
   return <section className="record-page col gap-16">
     <div className="card card-pad col gap-16">
       <div className="row wrap between"><h3>Evidence desk</h3>
-        <Segmented value={mode} onChange={v => { if (!busy && v !== mode) { setMode(v); change([]) } }}
-          options={[{ value: 'evidence', label: 'Compare records' }, { value: 'paper-book', label: 'Paper book' }]} /></div>
+        <Tabs value={mode} onChange={v => { if (!busy && v !== mode) { setMode(v); change([]) } }}
+          tabs={[{ value: 'evidence', label: 'Compare records' }, { value: 'paper-book', label: 'Paper book' },
+            { value: 'proof', label: 'Hearing plan' }]} /></div>
+      {mode === 'proof' ? <HearingPlan matter={matter} files={files} reload={reload} /> : <>
       <p className="small muted">{book
         ? 'Arrange up to 20 PDFs, 100 original pages and 40 MB. The first page is a clickable index. Export renders working copies. Keep originals for signatures and metadata.'
         : 'Find explicit deadline phrases and similarly worded statements with different amounts, dates or negations. Checks the first 120,000 characters per file. Review the original for relative dates and other discrepancies.'}</p>
@@ -104,6 +107,7 @@ export default function Evidence({ matter, reload, onFiles }) {
           {busy && <span className="spinner" />}{book ? 'Build index & check' : 'Review evidence'}</button>
           {book && result && <button className="btn" disabled={busy || ids.length !== selected.length} onClick={() => run(true)}><Download />Download paper book</button>}
         </div>
+      </>}
       </>}
     </div>
     {result && (book ? <BookIndex result={result} source={source} /> : <Signals result={result} source={source} onTask={setTask} />)}

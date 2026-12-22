@@ -14,15 +14,15 @@ from app.modules.knowledge.models import KnowledgeArticle, KnowledgeChunk
 from app.modules.lawyers.models import LawyerProfile, LawyerReview
 from app.modules.memory.models import CaseMemory, MemoryItem
 from app.modules.notifications.models import Notification
-from app.modules.studio.models import Analysis, Authority, Draft, DraftSignature, DraftTemplate, DraftVersion, Playbook
+from app.modules.studio.models import Analysis, Authority, CaseProof, Draft, DraftSignature, DraftTemplate, DraftVersion, LibraryTopic, Playbook
 from app.modules.tenants.models import Tenant, TenantMember
 
 __all__ = [
     "FeeEntry", "Invoice", "Payment",
     "Authority", "CourtRecord", "DraftSignature",
     "Analysis", "AssistantAction", "AssistantSettings", "Base", "CalendarConnection", "CalendarEvent", "Call",
-    "Case", "CaseEvent", "CaseMemory", "CaseNote", "CaseTask", "Conversation",
+    "Case", "CaseEvent", "CaseMemory", "CaseNote", "CaseProof", "CaseTask", "Conversation",
     "ConversationParticipant", "Document", "Draft", "DraftTemplate", "DraftVersion", "Engagement", "Handover", "Hearing",
-    "KnowledgeArticle", "KnowledgeChunk", "LawyerProfile", "LawyerReview", "MemoryItem", "Message",
+    "KnowledgeArticle", "KnowledgeChunk", "LibraryTopic", "LawyerProfile", "LawyerReview", "MemoryItem", "Message",
     "Notification", "Outreach", "Playbook", "RefreshToken", "Tenant", "TenantMember", "User",
 ]

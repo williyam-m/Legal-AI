@@ -199,12 +199,18 @@ export function Tabs({ value, tabs, onChange }) {
   useEffect(() => {
     const box = strip.current
     const active = box?.querySelector('[aria-selected="true"]')
-    if (!active || box.scrollWidth <= box.clientWidth) return
-    const bounds = box.getBoundingClientRect()
-    const tab = active.getBoundingClientRect()
-    if (tab.right > bounds.right || tab.left < bounds.left) {
-      box.scrollLeft += tab.left - bounds.left - (box.clientWidth - tab.width) / 2
+    if (!active) return
+    const reveal = () => {
+      if (box.scrollWidth <= box.clientWidth) return
+      const bounds = box.getBoundingClientRect()
+      const tab = active.getBoundingClientRect()
+      if (tab.right > bounds.right || tab.left < bounds.left) {
+        box.scrollLeft += tab.left - bounds.left - (box.clientWidth - tab.width) / 2
+      }
     }
+    reveal()
+    window.addEventListener('resize', reveal)
+    return () => window.removeEventListener('resize', reveal)
   }, [value])
   return (
     <div ref={strip} className="tabs" role="tablist">

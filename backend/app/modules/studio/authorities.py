@@ -85,6 +85,9 @@ async def add_sources(body: ImportBatch, principal: LawyerUser, db: DB):
              "tenant_id": principal.tenant_id, "created_by": principal.id} for s in body.sources]
     added = (await db.scalars(insert(Authority).values(rows).on_conflict_do_nothing(
         index_elements=["tenant_id", "lookup_key"]).returning(Authority.id))).all()
+    if added:
+        from app.modules.studio.library import notify_followers
+        await notify_followers(db, principal.tenant_id, added)
     await commit(db)
     return {"ids": added, "duplicates": len(rows) - len(added)}
 
@@ -121,11 +124,14 @@ def passage(text: str, query: str, size: int = 850):
     return text[:size]
 
 
-async def lookup(db, tenant_id, query, *, kind=None, jurisdiction="", offset=0, limit=25, discovery=False):
+async def lookup(db, tenant_id, query, *, kind=None, jurisdiction="", offset=0, limit=25, discovery=False,
+                 exact_region=False, full_text=False):
     stmt = select(Authority).where(Authority.tenant_id == tenant_id)
     if kind:
         stmt = stmt.where(Authority.kind == kind)
-    if jurisdiction.strip():
+    if exact_region:
+        stmt = stmt.where(func.lower(Authority.jurisdiction) == func.lower(jurisdiction.strip()))
+    elif jurisdiction.strip():
         stmt = stmt.where(Authority.jurisdiction.ilike(f"%{like_escape(jurisdiction.strip())}%"))
     if discovery:
         stmt = stmt.where(Authority.status.notin_(("overruled", "repealed")))
@@ -140,7 +146,7 @@ async def lookup(db, tenant_id, query, *, kind=None, jurisdiction="", offset=0, 
         stmt = stmt.where(exact | vector.bool_op("@@")(tsq)).order_by(exact.desc(), func.ts_rank(vector, tsq).desc())
     elif discovery:
         return []
-    if not discovery:
+    if not discovery and not full_text:
         stmt = stmt.options(defer(Authority.body))
     return (await db.scalars(stmt.order_by(Authority.as_of.desc(), Authority.id).limit(limit).offset(offset))).all()
 
