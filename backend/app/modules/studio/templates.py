@@ -26,6 +26,50 @@ _LAWYER_FIELDS = [
 
 TEMPLATES: list[dict[str, Any]] = [
     {
+        "key": "engagement_letter",
+        "title": "Engagement letter",
+        "category": "agreement",
+        "description": "Confirm scope, fees, client responsibilities and communication arrangements.",
+        "fields": [
+            _f("today", "Date", source="today", kind="date"),
+            _f("client_name", "Client", source="client.name"),
+            _f("matter", "Matter", source="case.title"),
+            _f("services", "Scope and exclusions", kind="longtext"),
+            _f("fees", "Fees, expenses and payment terms", kind="longtext"),
+            _f("client_actions", "Client responsibilities and next steps", kind="longtext"),
+            _f("contact", "Communication and termination terms", kind="longtext"),
+            *_LAWYER_FIELDS,
+        ],
+        "ai": {},
+        "body": """# Engagement letter
+
+{{today}}
+
+Dear {{client_name}},
+
+**Matter** — {{matter}}
+
+**Work covered and exclusions**
+
+{{services}}
+
+**Fees and expenses**
+
+{{fees}}
+
+**Your responsibilities and next steps**
+
+{{client_actions}}
+
+**Communication and ending the engagement**
+
+{{contact}}
+
+{{lawyer_name}}
+
+{{lawyer_office}}""",
+    },
+    {
         "key": "cheque_bounce_notice",
         "title": "Legal notice - cheque dishonour (Section 138 NI Act)",
         "category": "notice",

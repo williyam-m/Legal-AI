@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6382/0"
     upload_dir: str = "/data/uploads"
     models_dir: str = "/models"
+    court_feed_url: str = ""
+    court_feed_token: str = ""
     max_upload_mb: int = 20
     jobs_eager: bool = False  # run background jobs inline (tests)
     rate_limits_enabled: bool = True

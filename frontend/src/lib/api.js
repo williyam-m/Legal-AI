@@ -116,8 +116,8 @@ export async function api(path, { method = 'GET', body, form, query, signal, kee
 }
 
 /** Download a file from an authenticated endpoint (Word exports, CSV tables). */
-export async function downloadFile(path, fallbackName = 'download', query) {
-  const res = await api(path, { raw: true, query })
+export async function downloadFile(path, fallbackName = 'download', query, body) {
+  const res = await api(path, { raw: true, query, body, method: body === undefined ? 'GET' : 'POST' })
   const blob = await res.blob()
   const cd = res.headers.get('Content-Disposition') || ''
   const m = cd.match(/filename\*=UTF-8''([^;]+)/i) || cd.match(/filename="?([^";]+)"?/i)

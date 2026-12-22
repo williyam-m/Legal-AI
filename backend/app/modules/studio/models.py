@@ -2,15 +2,39 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import ForeignKey, Index, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import ForeignKey, Index, Integer, String, Text, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base, CreatedAt, UUIDPk
 from app.core.encrypted import EncryptedJSON, EncryptedText
+
+
+class Authority(UUIDPk, CreatedAt, Base):
+    """Published legal texts only. Confidential matter records belong in documents."""
+
+    __tablename__ = "authorities"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "lookup_key"),
+        Index("ix_authorities_tenant_kind", "tenant_id", "kind", "as_of"),
+        Index("ix_authorities_text", text(
+            "to_tsvector('simple'::regconfig, (((title::text || ' '::text) || citation::text) || ' '::text) || body)"
+        ), postgresql_using="gin"),
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    kind: Mapped[str] = mapped_column(String(16))
+    citation: Mapped[str] = mapped_column(String(180))
+    lookup_key: Mapped[str] = mapped_column(String(400))
+    title: Mapped[str] = mapped_column(String(250))
+    jurisdiction: Mapped[str] = mapped_column(String(100))
+    source_url: Mapped[str] = mapped_column(String(1500))
+    as_of: Mapped[date]
+    status: Mapped[str] = mapped_column(String(32))
+    body: Mapped[str] = mapped_column(Text)
 
 
 class DraftTemplate(UUIDPk, CreatedAt, Base):
@@ -52,11 +76,23 @@ class Draft(UUIDPk, CreatedAt, Base):
     status: Mapped[str] = mapped_column(String(24), default="draft")
     version: Mapped[int] = mapped_column(Integer, default=1)
     client_comment: Mapped[str | None] = mapped_column(EncryptedText)
+    signature_requested: Mapped[bool] = mapped_column(default=False, server_default="false")
     shared_at: Mapped[datetime | None]
     responded_at: Mapped[datetime | None]
     document_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("documents.id", ondelete="SET NULL"))
     error: Mapped[str | None] = mapped_column(Text)
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+
+class DraftSignature(UUIDPk, CreatedAt, Base):
+    __tablename__ = "draft_signatures"
+    __table_args__ = (UniqueConstraint("draft_id", "version"),)
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    draft_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("drafts.id", ondelete="SET NULL"))
+    version: Mapped[int]
+    signer_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    record: Mapped[dict] = mapped_column(EncryptedJSON)
 
 
 class DraftVersion(UUIDPk, CreatedAt, Base):

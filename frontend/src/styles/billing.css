@@ -1,0 +1,11 @@
+.fee-panel, .fee-line { min-width: 0; overflow-wrap: anywhere; }
+.fee-row, .fee-choice, .fee-line { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.fee-row { border-top: 1px solid var(--line); padding-top: 12px; }
+.fee-row > .grow { flex-basis: 165px; }
+.fee-line > .grow { flex-basis: 120px; }
+.fee-choice, .fee-choice > .fee-line { flex: 1 1 260px; min-width: 0; }
+.fee-choice { flex-wrap: nowrap; }
+.fee-line { justify-content: space-between; font-variant-numeric: tabular-nums; }
+.fee-fields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); }
+.fee-fields > * { min-width: 0; }
+.fee-clock { white-space: nowrap; }

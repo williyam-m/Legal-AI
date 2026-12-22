@@ -34,6 +34,7 @@ def serialize(e: Engagement, lawyer: User | None = None, client: User | None = N
         "practice_area_label": practice_area_label(e.practice_area) if e.practice_area else None,
         "subject": e.subject,
         "description": e.description,
+        "intake": e.intake,
         "preferred_contact": e.preferred_contact,
         "decline_reason": e.decline_reason,
         "created_at": e.created_at,
@@ -102,6 +103,7 @@ async def request_consultation(db: AsyncSession, client: User, data: Any) -> Eng
         practice_area=data.practice_area,
         subject=data.subject,
         description=data.description,
+        intake=data.intake.model_dump(mode="json") if data.intake else None,
         preferred_contact=data.preferred_contact,
     )
     db.add(engagement)

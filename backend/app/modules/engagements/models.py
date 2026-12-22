@@ -7,7 +7,7 @@ from sqlalchemy import ForeignKey, Index, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base, CreatedAt, UUIDPk
-from app.core.encrypted import EncryptedText
+from app.core.encrypted import EncryptedJSON, EncryptedText
 
 
 class Engagement(UUIDPk, CreatedAt, Base):
@@ -26,6 +26,7 @@ class Engagement(UUIDPk, CreatedAt, Base):
     practice_area: Mapped[str | None] = mapped_column(String(48))
     subject: Mapped[str] = mapped_column(String(160))
     description: Mapped[str] = mapped_column(EncryptedText, default="")
+    intake: Mapped[dict | None] = mapped_column(EncryptedJSON)
     preferred_contact: Mapped[str] = mapped_column(String(16), default="chat")  # chat|call|in_person
     decline_reason: Mapped[str | None] = mapped_column(EncryptedText)
     responded_at: Mapped[datetime | None]

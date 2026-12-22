@@ -205,6 +205,8 @@ async def upload(
             raise not_found("Request")
         if principal.is_lawyer and task.tenant_id != principal.tenant_id:
             raise not_found("Request")
+        if task.expected_type and task.document_id:
+            raise bad_request("This upload is already awaiting review.")
         if task.status != "open" or task.kind != "document":
             raise bad_request("Choose an open document request.")
         if (case_id and case_id != task.case_id) or (client_id and client_id != task.client_id):
@@ -245,7 +247,16 @@ async def upload(
     if task is not None:
         task.document_id = doc.id
         await db.flush()
-        if task.status == "open" and task.assignee == "client" and not principal.is_lawyer:
+        if task.expected_type:
+            from app.modules.assistant import planner
+
+            await planner.cancel_for_ref(db, "task", task.id)
+            reviewer = case.lead_lawyer_id if case else task.created_by
+            if reviewer:
+                await notify(db, reviewer, kind="task.updated", title=f"Review upload: {task.title}",
+                             link="/lawyer/tasks", tenant_id=task.tenant_id)
+            publish_after_commit(db, {reviewer, task.created_by, task.client_id}, "task.updated", {"id": str(task.id)})
+        elif task.status == "open" and task.assignee == "client" and not principal.is_lawyer:
             from app.modules.cases.schemas import TaskUpdate
             from app.modules.cases.service import update_task
 
@@ -383,6 +394,21 @@ async def update(db: AsyncSession, principal: Any, doc: Document, changes: dict[
 async def delete(db: AsyncSession, principal: Any, doc: Document) -> None:
     if not principal.is_lawyer and doc.uploaded_by != principal.id:
         raise forbidden("Only your lawyer can remove this document.")
+    requests = (await db.scalars(select(CaseTask).where(
+        CaseTask.document_id == doc.id, CaseTask.tenant_id == doc.tenant_id,
+        CaseTask.expected_type.is_not(None), CaseTask.status == "open",
+    ).with_for_update())).all()
+    for task in requests:
+        from app.modules.assistant import planner
+
+        task.document_id = None
+        case = await db.get(Case, task.case_id) if task.case_id else None
+        lead = case.lead_lawyer_id if case else task.created_by
+        if lead:
+            await planner.plan_task(db, task, lead)
+            await notify(db, lead, kind="task.updated", title=f"Upload withdrawn · {task.title}",
+                         link="/lawyer/tasks", tenant_id=task.tenant_id)
+        publish_after_commit(db, {task.client_id, task.created_by, lead}, "task.updated", {"id": str(task.id)})
     await memory.delete_source(db, "document", doc.id)
     path = doc.stored_path
     await db.delete(doc)

@@ -111,7 +111,7 @@ async def compose_message(db: AsyncSession, o: Outreach) -> str | None:
         return appointment_text(lawyer, ev)
     if o.ref_type == "task" and o.ref_id:
         task = await db.get(CaseTask, o.ref_id)
-        if task is None or task.status != "open":
+        if task is None or task.status != "open" or (task.expected_type and task.document_id):
             return None
         case = await db.get(Case, task.case_id) if task.case_id else None
         return task_text(lawyer, task, case, o.kind)
@@ -215,7 +215,7 @@ async def plan_appointment(db: AsyncSession, ev: CalendarEvent) -> None:
 
 
 async def plan_task(db: AsyncSession, task: CaseTask, lawyer_id: uuid.UUID) -> None:
-    if task.assignee != "client" or task.status != "open" or task.client_id is None:
+    if task.assignee != "client" or task.status != "open" or task.client_id is None or (task.expected_type and task.document_id):
         return
     cfg = await config_for(db, lawyer_id)
     kind = "document_request" if task.kind == "document" else "deadline_reminder"

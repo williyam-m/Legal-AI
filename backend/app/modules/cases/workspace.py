@@ -22,7 +22,7 @@ class TaskSearch(BaseModel):
     model_config = {"extra": "forbid"}
 
     view: Literal["open", "overdue", "today", "upcoming", "undated", "done"] = "open"
-    assignee: Literal["lawyer", "client"] | None = None
+    assignee: Literal["lawyer", "client", "mine"] | None = None
     case_id: uuid.UUID | None = None
     high_only: bool = False
     q: str = Field(default="", max_length=100)
@@ -87,7 +87,9 @@ async def search_tasks(db: AsyncSession, principal: Principal, filters: TaskSear
         .outerjoin(User, User.id == CaseTask.client_id)
         .where(task_scope(principal), CaseTask.status.in_(("open", "done")))
     )
-    if filters.assignee:
+    if filters.assignee == "mine":
+        stmt = stmt.where(CaseTask.owner_id == principal.id)
+    elif filters.assignee:
         stmt = stmt.where(CaseTask.assignee == filters.assignee)
     if filters.case_id:
         stmt = stmt.where(CaseTask.case_id == filters.case_id)

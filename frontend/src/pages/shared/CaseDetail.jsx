@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft, Bot, Brain, Check, Clock, Gavel, ListChecks, MessageSquare, NotebookPen,
@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { AskInput, AskThread, useAsk } from '../../components/AIChatBar'
 import { DocumentList, UploadZone } from '../../components/Documents'
+import CourtRecords from '../../components/CourtRecords'
 import { TaskList, TaskModal } from '../../components/TaskTools'
 import { DictateButton, ListenButton } from '../../components/Voice'
 import { Confirm, Empty, ErrorState, Field, Modal, PageLoader, ProgressBar, Segmented, Tabs, useToast } from '../../components/ui'
@@ -14,6 +15,9 @@ import { useAuth } from '../../lib/auth'
 import { dayKey, fmtDate, fmtDateTime, fromInputs, timeAgo, toInputs, untilText } from '../../lib/format'
 import { useApi, useCatalog } from '../../lib/hooks'
 import { useEvent } from '../../lib/realtime'
+
+const Billing = lazy(() => import('./Billing'))
+const Evidence = lazy(() => import('../lawyer/Evidence'))
 
 /* ---------------------------------------------------------------- forms */
 function HearingModal({ caseId, hearing, suggestion, onClose, onSaved }) {
@@ -311,7 +315,7 @@ export default function CaseDetail() {
   const { data: c, error, loading, reload } = useApi(`/cases/${caseId}`)
   const [params, setParams] = useSearchParams()
   const requestedTab = params.get('tab')
-  const tab = ['hearings', 'tasks', 'documents', 'notes', 'timeline', ...(isLawyer ? ['memory'] : [])].includes(requestedTab) ? requestedTab : 'overview'
+  const tab = ['hearings', 'tasks', 'documents', 'notes', 'timeline', 'billing', ...(isLawyer ? ['memory', 'evidence'] : [])].includes(requestedTab) ? requestedTab : 'overview'
   const setTab = (value) => setParams(value === 'overview' ? {} : { tab: value })
   const [modal, setModal] = useState(null)
   useEvent('case.updated', (e) => { if (e.case_id === caseId) reload() })
@@ -368,7 +372,8 @@ export default function CaseDetail() {
         { value: 'overview', label: 'Overview' }, { value: 'hearings', label: 'Hearings', count: c.hearings.length },
         { value: 'tasks', label: isLawyer ? 'Tasks' : 'To do', count: openTasks }, { value: 'documents', label: 'Documents', count: c.documents.length },
         { value: 'notes', label: isLawyer ? 'Notes' : 'Updates', count: c.notes.length }, { value: 'timeline', label: 'Timeline' },
-        ...(isLawyer ? [{ value: 'memory', label: 'Search' }] : []),
+        { value: 'billing', label: 'Billing' },
+        ...(isLawyer ? [{ value: 'evidence', label: 'Evidence' }, { value: 'memory', label: 'Search' }] : []),
       ]} />
       <div className="mt-24">
         {tab === 'overview' && (
@@ -400,8 +405,13 @@ export default function CaseDetail() {
             </div>
           </div>
         )}
-        {tab === 'hearings' && <div className="card"><Hearings c={c} isLawyer={isLawyer} onChanged={reload} /></div>}
+        {tab === 'hearings' && <>
+          <div className="card"><Hearings c={c} isLawyer={isLawyer} onChanged={reload} /></div>
+          {isLawyer && <CourtRecords key={c.id} matter={c} onChange={reload} />}
+        </>}
         {tab === 'tasks' && <div className="card">{isLawyer && <div className="card-head"><span className="small muted">Clients can see only tasks assigned to them.</span><button className="btn btn-sm" onClick={() => setModal('task')}><Plus />Add task</button></div>}<TaskList tasks={c.tasks} caseTitle={c.title} isLawyer={isLawyer} onChanged={reload} /></div>}
+        {tab === 'billing' && <Suspense fallback={<PageLoader />}><Billing key={c.id} matter={c} /></Suspense>}
+        {isLawyer && tab === 'evidence' && <Suspense fallback={<PageLoader />}><Evidence key={c.id} matter={c} reload={reload} onFiles={() => setTab('documents')} /></Suspense>}
         {tab === 'documents' && <div className="col gap-16"><UploadZone target={{ case_id: c.id }} onUploaded={reload} compact /><div className="card"><DocumentList docs={c.documents} onChanged={reload} showCase={false} /></div></div>}
         {tab === 'notes' && <Notes c={c} isLawyer={isLawyer} onChanged={reload} />}
         {tab === 'timeline' && <div className="card card-pad"><Timeline caseId={c.id} /></div>}

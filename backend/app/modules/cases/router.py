@@ -9,7 +9,7 @@ from fastapi.responses import Response
 from app.core.database import commit
 from app.core.deps import DB, CurrentUser, LawyerUser
 from app.core.timeutil import ensure_aware
-from app.modules.cases import service, workspace
+from app.modules.cases import billing, court_records, screening, service, workspace
 from app.modules.cases.schemas import (
     CaseCreate,
     CaseUpdate,
@@ -22,6 +22,8 @@ from app.modules.cases.schemas import (
 from app.modules.memory import service as memory
 
 router = APIRouter(tags=["cases"])
+router.include_router(court_records.router)
+router.include_router(billing.router)
 
 
 @router.get("/cases")
@@ -128,6 +130,25 @@ async def delete_hearing(hearing_id: uuid.UUID, principal: LawyerUser, db: DB) -
 
 
 # ---------------------------------------------------------------- tasks
+@router.post("/conflicts/search")
+async def conflicts(body: screening.PartySearch, principal: LawyerUser, db: DB) -> dict:
+    return await screening.conflicts(db, principal, body)
+
+
+@router.get("/tasks/document-types")
+async def document_types(principal: LawyerUser) -> dict:
+    from app.modules.documents.analysis import DOC_TYPES
+
+    return DOC_TYPES
+
+
+@router.post("/tasks/{task_id}/review")
+async def review_submission(task_id: uuid.UUID, body: screening.SubmissionReview, principal: LawyerUser, db: DB) -> dict:
+    task = await screening.review_submission(db, principal, task_id, body)
+    await commit(db)
+    return service.serialize_task(task)
+
+
 @router.post("/tasks/cases")
 async def task_cases(body: workspace.CaseLookup, principal: LawyerUser, db: DB) -> dict:
     return await workspace.task_cases(db, principal, body)

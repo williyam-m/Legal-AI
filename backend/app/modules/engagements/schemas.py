@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
@@ -17,7 +18,18 @@ def _area(v: str | None) -> str | None:
     return v
 
 
+class Intake(BaseModel):
+    model_config = {"extra": "forbid", "str_strip_whitespace": True}
+    language: Literal["en", "ta", "hi"] = "en"
+    opponent: str = Field(default="", max_length=160)
+    has_proceedings: bool
+    reference: str = Field(default="", max_length=120)
+    deadline: date | None = None
+    goal: str = Field(min_length=2, max_length=600)
+
+
 class ConsultationRequest(BaseModel):
+    intake: Intake | None = None
     lawyer_id: uuid.UUID | None = None
     lawyer_slug: str | None = Field(default=None, max_length=100)
     practice_area: str | None = None

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Check, Inbox, MapPin, MessageSquare, Phone, Users, X } from 'lucide-react'
 import { Avatar, Empty, ErrorState, Field, Modal, PageLoader, Tabs, useToast } from '../../components/ui'
+import { ConflictSearch, IntakeSummary } from '../../components/Intake'
 import { api } from '../../lib/api'
 import { timeAgo } from '../../lib/format'
 import { useApi } from '../../lib/hooks'
@@ -55,6 +56,7 @@ export default function Requests() {
                       </div>
                       <h3 className="mt-12" style={{ fontSize: 16 }}>{e.subject}</h3>
                       {e.description && <p className="prewrap mt-4" style={{ color: 'var(--fg-2)' }}>{e.description}</p>}
+                      <IntakeSummary intake={e.intake} />
                       {e.decline_reason && <p className="small muted mt-8">Reason: {e.decline_reason}</p>}
                       <div className="row wrap mt-16">
                         {tab === 'requested' && <>
@@ -74,6 +76,7 @@ export default function Requests() {
       </div>
       {accepting && (
         <Modal title={`Accept ${accepting.client.name}`} onClose={() => setAccepting(null)} footer={<><button className="btn" onClick={() => setAccepting(null)}>Cancel</button><button className="btn btn-primary" onClick={accept}>Accept request</button></>}>
+          <ConflictSearch request={accepting} />
           <Field label="Welcome message (optional)"><textarea className="textarea" rows={4} value={text} onChange={(x) => setText(x.target.value)} /></Field>
           <p className="tiny muted">They can then chat, call, share documents and book appointments with you.</p>
         </Modal>

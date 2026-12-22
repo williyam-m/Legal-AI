@@ -155,6 +155,7 @@ async def matter_facts(
 
     context_parts: list[str] = []
     if case is not None:
+        values["case.title"], labels["case.title"] = case.title, "Case details"
         context_parts.append(memory.case_overview_text(case))
         if case.opposing_party:
             values["case.opposing_party"], labels["case.opposing_party"] = case.opposing_party, "Case details"

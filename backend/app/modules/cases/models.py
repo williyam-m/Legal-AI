@@ -3,12 +3,12 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import Date, ForeignKey, Index, String, func
+from sqlalchemy import CheckConstraint, Date, ForeignKey, Index, String, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base, CreatedAt, UUIDPk
-from app.core.encrypted import EncryptedText
+from app.core.encrypted import EncryptedJSON, EncryptedText
 
 
 class Case(UUIDPk, CreatedAt, Base):
@@ -70,6 +70,9 @@ class Hearing(UUIDPk, CreatedAt, Base):
 class CaseTask(UUIDPk, CreatedAt, Base):
     __tablename__ = "case_tasks"
     __table_args__ = (
+        CheckConstraint("owner_id IS NULL OR assignee = 'lawyer'", name="task_owner"),
+        CheckConstraint("expected_type IS NULL OR (assignee = 'client' AND kind = 'document')", name="task_review"),
+        Index("ix_case_tasks_member", "tenant_id", "owner_id", "status"),
         Index("ix_case_tasks_tenant_due", "tenant_id", "due_at"),
         Index("ix_case_tasks_client_status_due", "client_id", "assignee", "status", "due_at"),
         Index("ix_case_tasks_tenant_status_due", "tenant_id", "status", "due_at"),
@@ -81,6 +84,8 @@ class CaseTask(UUIDPk, CreatedAt, Base):
     title: Mapped[str] = mapped_column(String(200))
     description: Mapped[str] = mapped_column(EncryptedText, default="")
     kind: Mapped[str] = mapped_column(String(16), default="other")  # document|filing|payment|callback|other
+    owner_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    expected_type: Mapped[str | None] = mapped_column(String(48))
     assignee: Mapped[str] = mapped_column(String(16), default="lawyer")  # lawyer|client
     due_at: Mapped[datetime | None]
     status: Mapped[str] = mapped_column(String(16), default="open")  # open|done|cancelled
@@ -118,3 +123,16 @@ class CaseEvent(UUIDPk, CreatedAt, Base):
     actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     ref_type: Mapped[str | None] = mapped_column(String(24))
     ref_id: Mapped[uuid.UUID | None]
+
+
+class CourtRecord(UUIDPk, CreatedAt, Base):
+    __tablename__ = "court_records"
+    __table_args__ = (UniqueConstraint("case_id", "fingerprint"),)
+
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    data: Mapped[dict] = mapped_column(EncryptedJSON)
+    origin: Mapped[str] = mapped_column(String(16))
+    decision: Mapped[str | None] = mapped_column(String(16))
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    decided_at: Mapped[datetime | None]

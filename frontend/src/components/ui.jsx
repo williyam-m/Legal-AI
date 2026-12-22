@@ -195,8 +195,19 @@ export function Segmented({ value, options, onChange }) {
 }
 
 export function Tabs({ value, tabs, onChange }) {
+  const strip = useRef(null)
+  useEffect(() => {
+    const box = strip.current
+    const active = box?.querySelector('[aria-selected="true"]')
+    if (!active || box.scrollWidth <= box.clientWidth) return
+    const bounds = box.getBoundingClientRect()
+    const tab = active.getBoundingClientRect()
+    if (tab.right > bounds.right || tab.left < bounds.left) {
+      box.scrollLeft += tab.left - bounds.left - (box.clientWidth - tab.width) / 2
+    }
+  }, [value])
   return (
-    <div className="tabs" role="tablist">
+    <div ref={strip} className="tabs" role="tablist">
       {tabs.map((t) => (
         <button key={t.value} role="tab" aria-selected={value === t.value} className={value === t.value ? 'on' : ''}
           onClick={() => onChange(t.value)}>

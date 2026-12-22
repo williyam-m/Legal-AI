@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai import llm
 from app.core.errors import AppError, bad_request
+from app.core.realtime import publish_after_commit
 from app.core.text import clip, display_name
 from app.core.timeutil import now_utc
 from app.modules.auth.models import User
@@ -93,7 +94,7 @@ def serialize(d: Draft, *, people: dict[uuid.UUID, User] | None = None, case_tit
         "case_id": d.case_id, "case_title": case_title, "client_id": d.client_id,
         "client_name": client.full_name if client else None,
         "status": d.status, "status_label": STATUS_LABELS.get(d.status, d.status), "version": d.version,
-        "language": d.language, "shared_at": d.shared_at, "responded_at": d.responded_at,
+        "language": d.language, "signature_requested": d.signature_requested, "shared_at": d.shared_at, "responded_at": d.responded_at,
         "client_comment": d.client_comment, "document_id": d.document_id, "error": d.error,
         "created_at": d.created_at, "updated_at": d.updated_at,
         "open_blanks": len(textops.open_blanks(d.body)),
@@ -128,6 +129,10 @@ async def detail(db: AsyncSession, principal: Any, draft: Draft) -> dict[str, An
         [x for x in (draft.client_id, draft.created_by) if x])))).all()}
     case_title = await db.scalar(select(Case.title).where(Case.id == draft.case_id)) if draft.case_id else None
     data = serialize(draft, people=people, case_title=case_title, full=True)
+    from app.modules.studio.models import DraftSignature
+    data["signature_id"] = await db.scalar(select(DraftSignature.id).where(
+        DraftSignature.draft_id == draft.id, DraftSignature.version == draft.version,
+        DraftSignature.signer_id == draft.client_id))
     if principal.is_lawyer:
         versions = (await db.execute(
             select(DraftVersion.id, DraftVersion.version, DraftVersion.note, DraftVersion.created_at)
@@ -334,13 +339,19 @@ async def save_body(db: AsyncSession, principal: Any, draft: Draft, body: str, n
                     title: str | None = None) -> Draft:
     if draft.status == "generating":
         raise bad_request("Please wait until the first draft is ready.")
-    if title and title.strip():
-        draft.title = clip(title.strip(), 200)
-    if body != draft.body:
+    next_title = clip(title.strip(), 200) if title and title.strip() else draft.title
+    if body != draft.body or next_title != draft.title:
+        draft.title = next_title
+        draft.shared_at = draft.responded_at = None
+        draft.signature_requested = False
+        draft.client_comment = None
+        draft.document_id = None
         draft.body = body
-        if draft.status in ("approved", "final", "client_review"):
+        if draft.status in ("approved", "final", "client_review", "changes_requested"):
             draft.status = "draft"  # a changed document needs a fresh approval
         await _new_version(db, draft, note or "Edited", principal.id)
+        from app.modules.memory import service as memory
+        await memory.delete_source(db, "draft", draft.id)
     else:
         draft.updated_at = now_utc()
         await db.flush()
@@ -386,7 +397,7 @@ async def share(db: AsyncSession, principal: Any, draft: Draft, message: str | N
         raise bad_request("The draft isn't ready yet.")
     draft.status, draft.shared_at, draft.responded_at, draft.client_comment = "client_review", now_utc(), None, None
     await db.flush()
-    await notify(db, draft.client_id, kind="draft.shared", title=f"Please review: {draft.title}",
+    await notify(db, draft.client_id, kind="draft.shared", title=f"Please {'sign' if draft.signature_requested else 'review'}: {draft.title}",
                  body=clip(message or "Your lawyer has shared a draft for your approval.", 200),
                  link=f"/client/drafts/{draft.id}", tenant_id=draft.tenant_id)
     if draft.case_id:
@@ -396,7 +407,7 @@ async def share(db: AsyncSession, principal: Any, draft: Draft, message: str | N
         await add_event(db, case, "draft_shared", f"Draft shared for your review: {draft.title}",
                         detail=clip(message or "", 600), actor_type="lawyer", actor_id=principal.id,
                         ref_type="draft", ref_id=draft.id)
-    await studio.push([draft.client_id], "draft.updated", {"id": str(draft.id), "status": draft.status})
+    publish_after_commit(db, [draft.client_id], "draft.updated", {"id": str(draft.id), "status": draft.status})
     return draft
 
 
@@ -423,13 +434,15 @@ async def respond(db: AsyncSession, principal: Any, draft: Draft, decision: str,
                        f"{draft.title}",
                  body=clip(draft.client_comment or "", 200), link=f"/lawyer/drafts/{draft.id}",
                  tenant_id=draft.tenant_id, priority="normal" if decision == "approve" else "high")
-    await studio.push([lawyer_id], "draft.updated", {"id": str(draft.id), "status": draft.status})
+    publish_after_commit(db, [lawyer_id], "draft.updated", {"id": str(draft.id), "status": draft.status})
     return draft
 
 
 async def finalize(db: AsyncSession, principal: Any, draft: Draft, *, save_to_documents: bool) -> Draft:
     if draft.status == "generating" or not draft.body.strip():
         raise bad_request("The draft isn't ready yet.")
+    if draft.signature_requested and draft.status not in ("approved", "final"):
+        raise bad_request("Wait for the client to sign or share this draft again for standard review.")
     draft.status = "final"
     if save_to_documents:
         await save_document(db, principal, draft)

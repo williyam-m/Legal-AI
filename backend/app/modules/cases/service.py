@@ -37,6 +37,7 @@ from app.modules.india.catalog import (
 )
 from app.modules.memory import service as memory
 from app.modules.notifications.service import notify
+from app.modules.tenants.models import TenantMember
 
 
 # ---------------------------------------------------------------- labels & serialisers
@@ -91,6 +92,8 @@ def serialize_task(t: CaseTask, case_title: str | None = None, *, now: datetime 
         "description": t.description,
         "kind": t.kind,
         "assignee": t.assignee,
+        "owner_id": t.owner_id,
+        "expected_type": t.expected_type,
         "due_at": t.due_at,
         "status": t.status,
         "priority": t.priority,
@@ -653,6 +656,24 @@ async def list_hearings(
 
 
 # ---------------------------------------------------------------- tasks
+async def _validate_owner(db, tenant_id, assignee, owner_id):
+    if owner_id is None:
+        return
+    if assignee != "lawyer":
+        raise bad_request("Only practice tasks can be assigned to a team member.")
+    member = await db.scalar(select(User).join(TenantMember, TenantMember.user_id == User.id).where(
+        TenantMember.tenant_id == tenant_id, User.id == owner_id, User.role.in_(("lawyer", "staff")),
+    ))
+    if not member or not member.can_sign_in:
+        raise bad_request("Choose an active member of this practice.")
+
+
+async def _notify_owner(db, task, principal):
+    if task.owner_id and task.owner_id != principal.id and task.status == "open":
+        await notify(db, task.owner_id, kind="task.assigned", title=f"Assigned to you: {task.title}",
+                     link="/lawyer/tasks?assignee=mine", tenant_id=task.tenant_id, priority=task.priority)
+
+
 async def add_task(
     db: AsyncSession,
     principal: Any,
@@ -668,8 +689,22 @@ async def add_task(
         from app.modules.engagements.service import require_client_of_tenant
 
         await require_client_of_tenant(db, principal.tenant_id, client_id)
+    tenant_id = case.tenant_id if case is not None else principal.tenant_id
+    await _validate_owner(db, tenant_id, data.assignee, data.owner_id)
+    if data.expected_type:
+        from app.modules.documents.analysis import DOC_TYPES
+        if data.kind != "document" or data.assignee != "client" or data.expected_type not in DOC_TYPES:
+            raise bad_request("Select a supported type for a client document request.")
+    if data.source_document_id:
+        from app.modules.documents.service import get_document_for
+        if not case or not principal.is_lawyer or data.assignee != "lawyer":
+            raise bad_request("Evidence links are private to case tasks for the practice.")
+        source = await get_document_for(db, principal, data.source_document_id)
+        if source.case_id != case.id or source.status != "ready":
+            raise bad_request("Choose a processed document from this case.")
     task = CaseTask(
-        tenant_id=case.tenant_id if case is not None else principal.tenant_id,
+        document_id=data.source_document_id,
+        tenant_id=tenant_id, owner_id=data.owner_id, expected_type=data.expected_type,
         case_id=case.id if case is not None else None,
         client_id=client_id,
         title=" ".join(data.title.split()),
@@ -703,14 +738,16 @@ async def add_task(
         )
         if principal.is_lawyer:
             await planner.plan_task(db, task, case.lead_lawyer_id if case else principal.id)
-    targets = {principal.id, case.lead_lawyer_id if case else None}
+    await _notify_owner(db, task, principal)
+    targets = {principal.id, task.owner_id, case.lead_lawyer_id if case else None}
     if task.assignee == "client":
         targets.add(client_id)
     publish_after_commit(db, targets, "task.updated", {"id": str(task.id)})
     return task
 
 
-async def update_task(db: AsyncSession, principal: Any, task_id: uuid.UUID, data: TaskUpdate) -> CaseTask:
+async def update_task(db: AsyncSession, principal: Any, task_id: uuid.UUID, data: TaskUpdate,
+                      *, reviewed: uuid.UUID | None = None) -> CaseTask:
     # Serialise completion, upload and cancellation so retries cannot duplicate notifications.
     task = await db.get(CaseTask, task_id, with_for_update=True)
     if task is None:
@@ -725,11 +762,26 @@ async def update_task(db: AsyncSession, principal: Any, task_id: uuid.UUID, data
         if set(changes) != {"status"} or data.status not in {"open", "done"}:
             raise forbidden("You can only complete or reopen your own tasks.")
 
+    previous_owner = task.owner_id
+    if "owner_id" in changes:
+        await _validate_owner(db, task.tenant_id, task.assignee, data.owner_id)
     new_status = changes.pop("status", None)
+    if task.expected_type and new_status and new_status != task.status:
+        if principal.is_client:
+            raise forbidden("This request needs a practice review.")
+        if new_status == "done":
+            if not reviewed or reviewed != task.document_id:
+                raise bad_request("Open the submitted file to review it.")
+            from app.modules.documents.models import Document
+            doc = await db.get(Document, task.document_id, with_for_update=True) if task.document_id else None
+            if not doc or doc.status != "ready" or doc.tenant_id != task.tenant_id or doc.client_id != task.client_id or doc.case_id != task.case_id:
+                raise bad_request("Review a processed upload before accepting this request.")
+        if new_status == "open":
+            task.document_id = None
     previous_due = task.due_at
     previous_status = task.status
     for field, value in changes.items():
-        if value is not None or field == "due_at":
+        if value is not None or field in ("due_at", "owner_id"):
             setattr(task, field, value.strip() if isinstance(value, str) else value)
     if new_status and new_status != task.status:
         task.status = new_status
@@ -744,7 +796,7 @@ async def update_task(db: AsyncSession, principal: Any, task_id: uuid.UUID, data
     due_changed = task.due_at != previous_due
     if shared and (status_changed or due_changed):
         await planner.cancel_for_ref(db, "task", task.id)
-        if task.status == "open" and lead:
+        if task.status == "open" and lead and not (task.expected_type and task.document_id):
             await planner.plan_task(db, task, lead)
 
     labels = {"open": "Reopened", "done": "Completed", "cancelled": "Cancelled"}
@@ -769,7 +821,9 @@ async def update_task(db: AsyncSession, principal: Any, task_id: uuid.UUID, data
             db, task.client_id, kind="task.updated", title=f"{action}: {task.title}", body=detail,
             link=f"/client/cases/{case.id}?tab=tasks" if case else "/client/tasks", tenant_id=task.tenant_id,
         )
-    targets = {principal.id, lead}
+    if previous_owner != task.owner_id:
+        await _notify_owner(db, task, principal)
+    targets = {principal.id, lead, previous_owner, task.owner_id}
     if shared:
         targets.add(task.client_id)
     publish_after_commit(db, targets, "task.updated", {"id": str(task.id)})

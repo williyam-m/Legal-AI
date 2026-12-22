@@ -50,6 +50,7 @@ jobs:
         run: |
           npm run session
           npm run tasks
+          npm run practice
       - name: Remove the disposable stack
         if: always()
         run: if [ -f .env ]; then docker compose down -v; fi

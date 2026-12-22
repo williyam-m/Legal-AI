@@ -12,6 +12,7 @@ import os
 import sys
 import time
 import uuid
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -138,7 +139,8 @@ async def main() -> None:
         check(any(e["kind"] == "appointment" for e in r.json()), "lawyer calendar shows appointment")
         r = await http.get("/api/calendar/integrations", headers=lawyer_h)
         feed = r.json()["feed_url"]
-        r = await http.get(feed.replace("http://localhost:5180", ""))
+        parts = urlsplit(feed)
+        r = await http.get(parts.path, params=parts.query)
         check(r.status_code == 200 and "BEGIN:VCALENDAR" in r.text, "calendar feed (.ics)")
 
         # --- documents

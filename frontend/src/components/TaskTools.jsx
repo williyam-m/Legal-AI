@@ -5,11 +5,12 @@ import { api } from '../lib/api'
 import { addDays, fmtDateTime, fromInputs, toInputs } from '../lib/format'
 import { useApi, useDebounced } from '../lib/hooks'
 import { Confirm, Empty, ErrorState, Field, Modal, Segmented, useToast } from './ui'
+import SubmissionReview from './SubmissionReview'
 import '../styles/tasks.css'
 
 const TYPES = { document: 'Document', filing: 'Filing', payment: 'Payment', callback: 'Call back', other: 'Other' }
 
-export function TaskModal({ caseId, caseTitle, hearing, task, onClose, onSaved }) {
+export function TaskModal({ caseId, caseTitle, hearing, task, initial, onClose, onSaved }) {
   const toast = useToast()
   const chooseCase = !task && !caseId
   const [lookup, setLookup] = useState('')
@@ -18,13 +19,17 @@ export function TaskModal({ caseId, caseTitle, hearing, task, onClose, onSaved }
   const [busy, setBusy] = useState(false)
   const [f, setForm] = useState(() => ({
     caseId: caseId || task?.case_id || '',
+    owner_id: task?.owner_id || '', expected_type: '',
     assignee: task?.assignee || 'lawyer',
     kind: task?.kind || 'other',
     title: task?.title || '', description: task?.description || '', priority: task?.priority || 'normal',
     ...(task?.due_at ? toInputs(task.due_at) : { date: '', time: '18:00' }),
+    ...initial,
   }))
   const set = (patch) => setForm((prev) => ({ ...prev, ...patch }))
   const shared = f.assignee === 'client'
+  const members = useApi(!shared ? '/team' : null)
+  const types = useApi(shared && f.kind === 'document' && !task ? '/tasks/document-types' : null)
   const hearingAt = hearing?.starts_at || cases.data?.items.find((c) => c.id === f.caseId)?.next_hearing_at
   const due = f.date && f.time ? fromInputs(f.date, f.time) : null
   const canSave = f.title.trim().length >= 2 && (!f.date || due) && (!shared || f.caseId || task)
@@ -35,6 +40,9 @@ export function TaskModal({ caseId, caseTitle, hearing, task, onClose, onSaved }
     try {
       const path = task ? `/tasks/${task.id}` : f.caseId ? `/cases/${f.caseId}/tasks` : '/tasks'
       const body = { title: f.title.trim(), description: f.description.trim(), priority: f.priority, due_at: due }
+      if (!shared) body.owner_id = f.owner_id || null
+      if (!task && !shared && initial?.source_document_id) body.source_document_id = initial.source_document_id
+      if (!task && shared && f.kind === 'document' && f.expected_type) body.expected_type = f.expected_type
       if (!task) Object.assign(body, { assignee: f.assignee, kind: f.kind })
       else {
         // Keep exact instants and concurrent edits to fields the user did not change.
@@ -69,9 +77,19 @@ export function TaskModal({ caseId, caseTitle, hearing, task, onClose, onSaved }
           </Field>
         ) : <b className="small">{caseTitle || task?.case_title || 'General task'}</b>}
         {chooseCase && cases.error && <ErrorState error={cases.error} onRetry={cases.reload} />}
-        {!task && <Segmented value={f.assignee} onChange={(assignee) => set({ assignee, kind: assignee === 'client' ? 'document' : 'other' })}
+        {!task && !initial?.source_document_id && !initial?.privateOnly && <Segmented value={f.assignee} onChange={(assignee) => set({ assignee, kind: assignee === 'client' ? 'document' : 'other' })}
           options={[{ value: 'lawyer', label: 'Practice' }, { value: 'client', label: 'Client' }]} />}
         <p className="small muted">{shared ? 'Your client will see this task and receive a notification.' : 'Only members of your practice can see this task.'}</p>
+        {!shared && <Field label="Responsible member"><select className="select" value={f.owner_id} onChange={e => set({ owner_id: e.target.value })}>
+          <option value="">Unassigned</option>
+          {members.data?.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+        </select></Field>}
+        {!task && shared && f.kind === 'document' && <Field label="File review" hint="Choose a type to compare the upload and require practice approval.">
+          <select className="select" value={f.expected_type} onChange={e => set({ expected_type: e.target.value })}>
+            <option value="">Complete on upload</option>
+            {Object.entries(types.data || {}).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select>
+        </Field>}
         <Field label={shared ? 'What do you need from the client?' : 'Task title'}>
           <input className="input" required maxLength={200} placeholder={shared ? 'e.g. Copy of the rental agreement' : 'e.g. Review the hearing bundle'} value={f.title} onChange={(e) => set({ title: e.target.value })} />
         </Field>
@@ -95,12 +113,14 @@ export function TaskModal({ caseId, caseTitle, hearing, task, onClose, onSaved }
   )
 }
 
-function TaskRow({ task: t, isLawyer, showCase, onChanged, onEdit, onCancel }) {
+function TaskRow({ task: t, owner, isLawyer, showCase, onChanged, onEdit, onCancel }) {
   const toast = useToast()
   const fileInput = useRef(null)
   const [busy, setBusy] = useState(false)
   const done = t.status === 'done'
-  const upload = !isLawyer && !done && t.kind === 'document'
+  const [review, setReview] = useState(false)
+  const pending = !!t.expected_type && !!t.document_id && !done
+  const upload = !isLawyer && !done && !pending && t.kind === 'document'
   const base = isLawyer ? '/lawyer' : '/client'
   const change = async (file) => {
     if (busy) return
@@ -112,7 +132,7 @@ function TaskRow({ task: t, isLawyer, showCase, onChanged, onEdit, onCancel }) {
         if (t.case_id) form.append('case_id', t.case_id)
         form.append('task_id', t.id)
         await api('/documents', { method: 'POST', form })
-        toast('Document uploaded and task completed')
+        toast(t.expected_type ? 'File sent for review' : 'Document uploaded and task completed')
       } else {
         await api(`/tasks/${t.id}`, { method: 'PATCH', body: { status: done ? 'open' : 'done' } })
         toast(done ? 'Task reopened' : 'Task completed')
@@ -122,7 +142,7 @@ function TaskRow({ task: t, isLawyer, showCase, onChanged, onEdit, onCancel }) {
   }
   return (
     <li className={`task-row${done ? ' is-done' : ''}`}>
-      <button className="btn btn-ghost btn-icon" disabled={busy} onClick={() => change()}
+      <button className="btn btn-ghost btn-icon" disabled={busy || (t.expected_type && (!isLawyer || !done))} onClick={() => change()}
         aria-label={`${done ? 'Reopen' : 'Complete'} ${t.title}`}>
         {busy ? <span className="spinner" /> : done ? <CheckCircle2 /> : <Circle />}
       </button>
@@ -136,7 +156,11 @@ function TaskRow({ task: t, isLawyer, showCase, onChanged, onEdit, onCancel }) {
         {t.description && <p className="task-detail small prewrap">{t.description}</p>}
         <div className="task-meta">
           <span>{TYPES[t.kind]}</span>
-          {isLawyer && <span>{t.assignee === 'client' ? t.client_name || 'Client' : 'Practice'}</span>}
+          {isLawyer && <span>{t.assignee === 'client' ? t.client_name || 'Client' : owner || 'Practice'}</span>}
+          {pending && <span>Awaiting review</span>}
+          {pending && isLawyer && <button className="btn btn-sm" onClick={() => setReview(true)}>Review file</button>}
+          {isLawyer && t.assignee === 'lawyer' && t.document_id && <button className="btn btn-sm" onClick={() => setReview(true)}>View source</button>}
+          {review && isLawyer && t.document_id && <SubmissionReview task={t} onChanged={onChanged} onClose={() => setReview(false)} />}
           {showCase && !t.case_id && <span>General{isLawyer && t.assignee === 'lawyer' && t.client_name ? ` · ${t.client_name}` : ''}</span>}
         </div>
       </div>
@@ -163,6 +187,7 @@ function TaskRow({ task: t, isLawyer, showCase, onChanged, onEdit, onCancel }) {
 }
 
 export function TaskList({ tasks, isLawyer, caseTitle, showCase = false, onChanged }) {
+  const team = useApi(isLawyer && tasks.some(t => t.owner_id) ? '/team' : null)
   const [edit, setEdit] = useState(null)
   const [cancel, setCancel] = useState(null)
   const toast = useToast()
@@ -178,7 +203,7 @@ export function TaskList({ tasks, isLawyer, caseTitle, showCase = false, onChang
   return (
     <>
       <ul className="task-list">
-        {tasks.map((t) => <TaskRow key={t.id} task={t} isLawyer={isLawyer} showCase={showCase} onChanged={onChanged} onEdit={setEdit} onCancel={setCancel} />)}
+        {tasks.map((t) => <TaskRow key={t.id} task={t} owner={team.data?.find(m => m.id === t.owner_id)?.name} isLawyer={isLawyer} showCase={showCase} onChanged={onChanged} onEdit={setEdit} onCancel={setCancel} />)}
       </ul>
       {edit && <TaskModal task={edit} caseTitle={caseTitle} onClose={() => setEdit(null)} onSaved={onChanged} />}
       {cancel && <Confirm danger title="Cancel this task?" message={`“${cancel.title}” will leave the task list and its pending reminders will stop.`}

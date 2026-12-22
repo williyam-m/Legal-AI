@@ -9,10 +9,12 @@ import { useAuth } from '../../lib/auth'
 import { fmtDate, inr } from '../../lib/format'
 import { useApi, useCatalog } from '../../lib/hooks'
 
+import { IntakeFields } from '../../components/Intake'
+
 function RequestModal({ lawyer, onClose, onDone }) {
   const catalog = useCatalog()
   const toast = useToast()
-  const [f, setF] = useState({ subject: '', description: '', practice_area: lawyer.practice_areas[0]?.key || '', preferred_contact: 'chat' })
+  const [f, setF] = useState({ intake: null, subject: '', description: '', practice_area: lawyer.practice_areas[0]?.key || '', preferred_contact: 'chat' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const submit = async () => {
@@ -27,7 +29,7 @@ function RequestModal({ lawyer, onClose, onDone }) {
     <Modal title={`Request a consultation with ${lawyer.name}`} onClose={onClose} footer={(
       <>
         <button className="btn" onClick={onClose}>Cancel</button>
-        <button className="btn btn-primary" disabled={busy || f.subject.trim().length < 3} onClick={submit}>{busy && <span className="spinner" />}Send request</button>
+        <button className="btn btn-primary" disabled={busy || f.subject.trim().length < 3 || !!(f.intake && f.intake.goal.trim().length < 2)} onClick={submit}>{busy && <span className="spinner" />}Send request</button>
       </>
     )}>
       <Field label="What do you need help with?">
@@ -42,6 +44,7 @@ function RequestModal({ lawyer, onClose, onDone }) {
       <Field label="Tell the lawyer a little more" hint="Key dates, who is involved and what you want to achieve. Don't share passwords or full Aadhaar numbers.">
         <textarea className="textarea" rows={5} maxLength={4000} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
       </Field>
+      <IntakeFields value={f.intake} onChange={intake => setF({ ...f, intake })} />
       <Field label="How would you like to talk?">
         <select className="select" value={f.preferred_contact} onChange={(e) => setF({ ...f, preferred_contact: e.target.value })}>
           <option value="chat">Chat in the app</option><option value="call">Phone call</option><option value="in_person">Meet in person</option>

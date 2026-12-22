@@ -1,0 +1,15 @@
+.record-files { display: grid; gap: 8px; max-height: 330px; overflow: auto; padding: 4px; }
+.record-files .check { min-width: 0; padding: 6px 0; overflow-wrap: anywhere; }
+.record-files .check span { min-width: 0; white-space: normal; }
+.record-page { max-width: 1060px; overflow-wrap: anywhere; }
+.record-page .tabs { margin-bottom: 20px; }
+.record-filters { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 10px; }
+.record-filters > * { min-width: 0; }
+.record-entry { display: grid; text-align: left; gap: 5px; padding: 16px; width: 100%; border: 0; color: inherit; background: transparent; font: inherit; border-radius: 10px; cursor: pointer; }
+.record-entry:hover, .record-entry:focus-visible { background: var(--bg-soft); }
+.record-reading { font-size: 15px; line-height: 1.7; overflow-wrap: anywhere; }
+.record-reading p { display: grid; grid-template-columns: 3em minmax(0,1fr); padding: 8px 0; }
+.record-reading small { color: var(--fg-2); }
+.record-excerpt { border-left: 3px solid currentColor; padding: 12px 16px; background: var(--bg-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
+.record-page .btn { max-width: 100%; white-space: normal; }
+@media (max-width: 720px) { .record-filters { grid-template-columns: minmax(0, 1fr); } }

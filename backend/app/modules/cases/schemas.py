@@ -176,9 +176,12 @@ def _task_title(value: str | None) -> str | None:
 
 
 class TaskCreate(BaseModel):
+    source_document_id: uuid.UUID | None = None
     title: str = Field(min_length=2, max_length=200)
     description: str = Field(default="", max_length=4000)
     kind: Literal["document", "filing", "payment", "callback", "other"] = "other"
+    owner_id: uuid.UUID | None = None
+    expected_type: str | None = Field(default=None, min_length=1, max_length=48)
     assignee: Literal["lawyer", "client"] = "lawyer"
     due_at: datetime | None = None
     priority: Literal["normal", "high"] = "normal"
@@ -189,6 +192,7 @@ class TaskCreate(BaseModel):
 
 
 class TaskUpdate(BaseModel):
+    owner_id: uuid.UUID | None = None
     model_config = {"extra": "forbid"}
 
     title: str | None = Field(default=None, min_length=2, max_length=200)

@@ -8,6 +8,7 @@ import {
 } from 'lucide-react'
 import { Confirm, Empty, ErrorState, Field, Markdown, Modal, PageLoader, Tabs, useToast } from '../../components/ui'
 import { MatterPicker, Redline, StatusPill, useMatters, withBlanks } from '../../components/Workspace'
+import { Receipt, SignatureList, SignModal } from '../../components/Signatures'
 import { api, downloadFile } from '../../lib/api'
 import { fmtDateTime, timeAgo } from '../../lib/format'
 import { useApi, useDebounced } from '../../lib/hooks'
@@ -27,8 +28,8 @@ export function DraftsPage() {
         <div><h1>Drafting</h1><p>Notices, agreements, petitions and affidavits - drafted from your matter facts, ready to edit and share.</p></div>
         <Link className="btn btn-primary" to="/lawyer/drafts/new"><Plus />New draft</Link>
       </div>
-      <Tabs value={tab} onChange={setTab} tabs={[{ value: 'drafts', label: 'Drafts' }, { value: 'templates', label: 'Templates' }]} />
-      <div className="mt-24">{tab === 'drafts' ? <DraftList /> : <TemplatesManager />}</div>
+      <Tabs value={tab} onChange={setTab} tabs={[{ value: 'drafts', label: 'Drafts' }, { value: 'templates', label: 'Templates' }, { value: 'signed', label: 'Signed copies' }]} />
+      <div className="mt-24">{tab === 'drafts' ? <DraftList /> : tab === 'signed' ? <SignatureList /> : <TemplatesManager />}</div>
     </div>
   )
 }
@@ -328,6 +329,7 @@ export function DraftEditor() {
         <div className="ws-grid">
           <div className="col gap-12">
             {d.status === 'changes_requested' && d.client_comment && <div className="notice strong"><PenLine /><div><b>{d.client_name} asked for changes</b><div className="prewrap mt-4">{d.client_comment}</div></div></div>}
+            <Receipt id={d.signature_id} />
             {d.status === 'approved' && <div className="notice"><CircleCheck /><div><b>Approved by {d.client_name}</b>{d.client_comment && <div className="prewrap mt-4">{d.client_comment}</div>}</div></div>}
             {editing ? (
               <>
@@ -400,7 +402,7 @@ export function DraftEditor() {
       )}
       {modal === 'share' && <ShareModal draft={d} onClose={() => setModal(null)} onDone={(next) => { setData(next); setModal(null); toast(`Shared with ${d.client_name}`) }} />}
       {modal === 'finalize' && <FinalizeModal draft={d} onClose={() => setModal(null)} onDone={(next) => { setData(next); setModal(null); toast('Marked final') }} />}
-      {modal === 'delete' && <Confirm danger title="Delete this draft?" confirmLabel="Delete" message="All versions of this draft will be removed. Documents already saved to the matter are kept."
+      {modal === 'delete' && <Confirm danger title="Delete this draft?" confirmLabel="Delete" message="Draft history will be removed. Signed copies and files saved to the matter are kept."
         onClose={() => setModal(null)} onConfirm={async () => { await api(`/drafts/${d.id}`, { method: 'DELETE' }); navigate('/lawyer/drafts') }} />}
     </div>
   )
@@ -409,11 +411,14 @@ export function DraftEditor() {
 function ShareModal({ draft, onClose, onDone }) {
   const toast = useToast()
   const [message, setMessage] = useState('')
+  const [requestSignature, setRequestSignature] = useState(false)
   const [busy, setBusy] = useState(false)
   return (
     <Modal title={`Share with ${draft.client_name}`} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button>
-      <button className="btn btn-primary" disabled={busy} onClick={async () => { setBusy(true); try { onDone(await api(`/drafts/${draft.id}/share`, { method: 'POST', body: { message: message || undefined } })) } catch (e) { toast(e.message, { error: true }); setBusy(false) } }}>{busy && <span className="spinner" />}<Send />Share</button></>}>
+      <button className="btn btn-primary" disabled={busy} onClick={async () => { setBusy(true); try { onDone(await api(`/drafts/${draft.id}/share`, { method: 'POST', body: { message: message || undefined, version: draft.version, request_signature: requestSignature } })) } catch (e) { toast(e.message, { error: true }); setBusy(false) } }}>{busy && <span className="spinner" />}<Send />Share</button></>}>
       <p className="small muted">{draft.client_name} can read version {draft.version}, download it, and approve it or ask for changes.</p>
+      {!draft.open_blanks && !draft.signature_id && <label className="check"><input type="checkbox" checked={requestSignature} onChange={e => setRequestSignature(e.target.checked)} />
+        Request the client’s typed signature and password confirmation</label>}
       {draft.open_blanks > 0 && <div className="notice">There {draft.open_blanks === 1 ? 'is 1 blank' : `are ${draft.open_blanks} blanks`} still to fill in this draft.</div>}
       <Field label="Message (optional)"><textarea className="textarea" rows={3} maxLength={1000} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Please check the dates and amounts in paragraph 3." /></Field>
     </Modal>
@@ -543,6 +548,7 @@ function TemplateFromDocument({ categories, onClose, onCreated }) {
 
 /* ================================================================ client side */
 export function ClientDrafts() {
+  const [signed, setSigned] = useState(false)
   const { data, error, loading, reload } = useApi('/drafts')
   useEvent('draft.updated', () => reload())
   if (loading) return <div className="page"><PageLoader /></div>
@@ -550,7 +556,8 @@ export function ClientDrafts() {
   return (
     <div className="page">
       <div className="page-head"><div><h1>Drafts for review</h1><p>Documents your lawyer has prepared for you to read and approve.</p></div></div>
-      {data.length === 0 ? <div className="card"><Empty icon={PenLine} title="Nothing to review">When your lawyer shares a draft with you, it appears here.</Empty></div> : (
+      <Tabs value={signed ? 'signed' : 'drafts'} tabs={[{ value: 'drafts', label: 'Drafts' }, { value: 'signed', label: 'Signed copies' }]} onChange={v => setSigned(v === 'signed')} />
+      {signed ? <SignatureList /> : data.length === 0 ? <div className="card"><Empty icon={PenLine} title="Nothing to review">When your lawyer shares a draft with you, it appears here.</Empty></div> : (
         <div className="card list">
           {data.map((d) => (
             <Link key={d.id} to={`/client/drafts/${d.id}`} className="list-item clickable">
@@ -566,6 +573,7 @@ export function ClientDrafts() {
 }
 
 export function ClientDraftView() {
+  const [signing, setSigning] = useState(null)
   const { draftId } = useParams()
   const toast = useToast()
   const { data: d, error, loading, reload, setData } = useApi(`/drafts/${draftId}`)
@@ -577,7 +585,7 @@ export function ClientDraftView() {
   const respond = async (decision) => {
     if (decision === 'changes' && comment.trim().length < 3) { toast('Tell your lawyer what should change.', { error: true }); return }
     setBusy(decision)
-    try { setData(await api(`/drafts/${d.id}/respond`, { method: 'POST', body: { decision, comment: comment.trim() || undefined } })); setComment(''); toast(decision === 'approve' ? 'Approved - your lawyer has been told' : 'Sent to your lawyer') } catch (e) { toast(e.message, { error: true }) } finally { setBusy(null) }
+    try { setData(await api(`/drafts/${d.id}/respond`, { method: 'POST', body: { decision, version: d.version, comment: comment.trim() || undefined } })); setComment(''); toast(decision === 'approve' ? 'Approved - your lawyer has been told' : 'Sent to your lawyer') } catch (e) { toast(e.message, { error: true }) } finally { setBusy(null) }
   }
   return (
     <div className="page" style={{ maxWidth: 980 }}>
@@ -586,12 +594,16 @@ export function ClientDraftView() {
         <div><h1 style={{ fontSize: 22 }}>{d.title}</h1><p>{d.kind_label} · version {d.version}{d.author ? ` · from ${d.author}` : ''}</p></div>
         <button className="btn" onClick={() => downloadFile(`/drafts/${d.id}/export`, `${d.title}.docx`).catch((e) => toast(e.message, { error: true }))}><Download />Download</button>
       </div>
+      <Receipt id={d.signature_id} />
+      {signing === d.id + ':' + d.version && d.status === 'client_review' && <SignModal draft={d} onClose={() => setSigning(null)}
+        onSigned={next => { setData(next); setSigning(null); toast('Signed copy saved') }} />}
       {d.status === 'client_review' ? (
         <div className="card card-pad col gap-12 mb-16">
           <b>Please read this draft and let your lawyer know.</b>
           <textarea className="textarea" rows={3} maxLength={4000} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Anything to correct or add? (needed if you ask for changes)" />
           <div className="row"><button className="btn" disabled={!!busy} onClick={() => respond('changes')}>{busy === 'changes' && <span className="spinner" />}Ask for changes</button>
-            <button className="btn btn-primary" disabled={!!busy} onClick={() => respond('approve')}>{busy === 'approve' && <span className="spinner" />}<Check />Approve</button></div>
+            {d.signature_requested ? <button className="btn btn-primary" disabled={!!busy} onClick={() => setSigning(d.id + ':' + d.version)}>Sign version</button>
+              : <button className="btn btn-primary" disabled={!!busy} onClick={() => respond('approve')}>{busy === 'approve' && <span className="spinner" />}<Check />Approve</button>}</div>
         </div>
       ) : (
         <div className="notice mb-16"><CircleCheck /><div>{d.status === 'approved' ? 'You approved this draft.' : d.status === 'changes_requested' ? 'You asked for changes. Your lawyer will share an updated version.' : d.status === 'final' ? 'This document is final.' : 'Your lawyer is working on this draft.'}{d.client_comment && <div className="prewrap mt-4 muted">“{d.client_comment}”</div>}</div></div>

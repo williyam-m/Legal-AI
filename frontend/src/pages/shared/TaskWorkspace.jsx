@@ -73,7 +73,7 @@ export default function TaskWorkspace() {
   const prep = params.get('view') === 'hearings'
   const [view, label] = VIEWS.find(([v]) => v === params.get('view')) || VIEWS[0]
   const [q, setQ] = useState('')
-  const [assignee, setAssignee] = useState(isLawyer && params.get('assignee') === 'lawyer' ? 'lawyer' : '')
+  const [assignee, setAssignee] = useState(isLawyer && ['mine', 'lawyer'].includes(params.get('assignee')) ? params.get('assignee') : '')
   const [high, setHigh] = useState(false)
   const [matter, setMatter] = useState(null)
   const [page, setPage] = useState(1)
@@ -126,7 +126,7 @@ export default function TaskWorkspace() {
             aria-label="Search tasks" placeholder={isLawyer ? 'Search task, case, number or client' : 'Search task, case or number'}
             value={q} onChange={(e) => { setQ(e.target.value); setPage(1) }} /></div>
           {isLawyer && <select aria-label="Assigned to" className="select" value={assignee} onChange={(e) => { setAssignee(e.target.value); setPage(1) }}>
-            <option value="">Everyone</option><option value="lawyer">Practice</option><option value="client">Clients</option>
+            <option value="">Everyone</option><option value="mine">Assigned to me</option><option value="lawyer">Practice</option><option value="client">Clients</option>
           </select>}
           <button className={`btn${high ? ' btn-primary' : ''}`} aria-pressed={high} onClick={() => { setHigh(!high); setPage(1) }}><Flag />High priority</button>
           {filtered && <button className="btn btn-ghost btn-sm" onClick={reset}>Clear filters</button>}

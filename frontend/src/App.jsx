@@ -34,6 +34,7 @@ const AccountSettings = namedPage(loadLawyerMisc, 'AccountSettings')
 const CallsPage = namedPage(loadLawyerMisc, 'CallsPage')
 const DocumentsPage = namedPage(loadLawyerMisc, 'DocumentsPage')
 const LawyerProfileSettings = namedPage(loadLawyerMisc, 'LawyerProfileSettings')
+const Authorities = lazy(() => import('./pages/lawyer/Authorities'))
 const Research = lazy(() => import('./pages/lawyer/Research'))
 const loadReview = () => import('./pages/lawyer/Review')
 const AnalysisView = namedPage(loadReview, 'AnalysisView')
@@ -104,6 +105,7 @@ export default function App() {
         <Route path="drafts/:draftId" element={<DraftEditor />} />
         <Route path="review" element={<ReviewPage />} />
         <Route path="review/:analysisId" element={<AnalysisView />} />
+        <Route path="authorities" element={<Authorities />} />
         <Route path="research" element={<Research />} />
         <Route path="assistant" element={<AssistantSettings />} />
         <Route path="guides" element={<GuidesList base="/lawyer/guides" embedded />} />

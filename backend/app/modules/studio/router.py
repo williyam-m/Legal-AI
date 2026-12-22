@@ -18,13 +18,16 @@ from app.core.ratelimit import hit
 from app.core.realtime import json_default
 from app.core.text import clip
 from app.modules.india.catalog import LANGUAGES
-from app.modules.studio import drafting, research, review
+from app.modules.studio import authorities, drafting, evidence, research, review, signatures
 from app.modules.studio import service as studio
 from app.modules.studio import templates as tpl
 from app.modules.studio import textops
 from app.modules.studio.models import Draft, DraftTemplate, Playbook
 
 router = APIRouter(tags=["legal work"])
+router.include_router(authorities.router)
+router.include_router(evidence.router)
+router.include_router(signatures.router)
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
@@ -171,10 +174,13 @@ class Refine(BaseModel):
 
 
 class Share(BaseModel):
+    request_signature: bool = False
+    version: int | None = Field(default=None, gt=0)
     message: str | None = Field(default=None, max_length=1000)
 
 
 class Respond(BaseModel):
+    version: int | None = Field(default=None, gt=0)
     decision: Literal["approve", "changes"]
     comment: str | None = Field(default=None, max_length=4000)
 
@@ -231,7 +237,7 @@ async def update_draft(draft_id: uuid.UUID, body: DraftUpdate, principal: Lawyer
 
 @router.delete("/drafts/{draft_id}", status_code=204)
 async def delete_draft(draft_id: uuid.UUID, principal: LawyerUser, db: DB) -> Response:
-    draft = await studio.get_draft_for(db, principal, draft_id)
+    draft = await studio.get_draft_for(db, principal, draft_id, lock=True)
     from app.modules.memory import service as memory
 
     await memory.delete_source(db, "draft", draft.id)
@@ -273,6 +279,7 @@ async def restore_draft(draft_id: uuid.UUID, body: Restore, principal: LawyerUse
 @router.post("/drafts/{draft_id}/share")
 async def share_draft(draft_id: uuid.UUID, body: Share, principal: LawyerUser, db: DB) -> dict:
     draft = await studio.get_draft_for(db, principal, draft_id, lock=True)
+    await signatures.check_share(db, draft, body.version, body.request_signature)
     await drafting.share(db, principal, draft, body.message)
     await commit(db)
     return await drafting.detail(db, principal, draft)
@@ -281,6 +288,10 @@ async def share_draft(draft_id: uuid.UUID, body: Share, principal: LawyerUser, d
 @router.post("/drafts/{draft_id}/respond")
 async def respond_draft(draft_id: uuid.UUID, body: Respond, principal: ClientUser, db: DB) -> dict:
     draft = await studio.get_draft_for(db, principal, draft_id, lock=True)
+    if body.version is not None and draft.version != body.version:
+        raise bad_request("The shared version has changed. Refresh and review it again.")
+    if draft.signature_requested and body.decision == "approve":
+        raise bad_request("This version requires a signature.")
     await drafting.respond(db, principal, draft, body.decision, body.comment)
     await commit(db)
     return await drafting.detail(db, principal, draft)
@@ -400,6 +411,31 @@ class Source(BaseModel):
     id: uuid.UUID | None = None
     text: str | None = Field(default=None, max_length=200_000)
     name: str | None = Field(default=None, max_length=200)
+
+
+@router.post("/research/check")
+async def check_citations(source: Source, principal: LawyerUser, db: DB, download: bool = False):
+    if source.type != "text" and not source.id:
+        raise bad_request("Select a source.")
+    src = await studio.load_source(db, principal, source.model_dump(mode="json"))
+    rows = await authorities.check(db, principal, src["text"])
+    limit = len(src["text"]) >= studio.MAX_SOURCE_CHARS
+    notice = ("Only the first 120,000 characters were scanned. " if limit else "") + (
+        "Compared recognized citations with this practice’s editions only. "
+        "Confirm identity, legal effect and reasoning in the original sources. "
+        "Exact wording ignores whitespace. Unmatched references may be absent from the library.")
+    if not download:
+        return {"name": src["name"], "references": rows, "notice": notice}
+    sections = [(src["name"], [notice, f"{len(rows)} references recognized"])]
+    for row in rows:
+        paragraphs = [row["context"]]
+        if match := row.get("match"):
+            paragraphs.extend([f"{match['title']} · {match['status']} · {match['as_of']}", match["source_url"],
+                               row["quote_result"], row["excerpt"]])
+        else:
+            paragraphs.append("Unresolved in this library")
+        sections.append((f"Line {row['line']} · {row['citation']}", paragraphs))
+    return _file(textops.build_report_docx("Citation review", sections), "citation-review.docx", DOCX)
 
 
 class AnalysisCreate(BaseModel):

@@ -11,7 +11,7 @@ import { useCatalog, useStates } from '../../lib/hooks'
 
 const SCOPES = [{ value: 'all', label: 'Law + my matters' }, { value: 'law', label: 'Law only' }, { value: 'matter', label: 'My matters only' }]
 const KIND_ICON = { statute: Scale, guide: Library, matter: FileText }
-const KIND_LABEL = { statute: 'Statute map', guide: 'Legal guide', matter: 'Your matter' }
+const KIND_LABEL = { authority: 'Practice library', statute: 'Statute map', guide: 'Legal guide', matter: 'Your matter' }
 const EXAMPLES = [
   'What is the limitation period for a cheque bounce complaint, and what must the notice contain?',
   'Which BNSS section now covers anticipatory bail, and what are the conditions?',
@@ -107,6 +107,7 @@ export default function ResearchPage() {
     <div className="page wide" style={{ maxWidth: 1300 }}>
       <div className="page-head">
         <div><h1>Research</h1><p>Ask a legal question. Answers come only from the sources shown, and every statement links to its source.</p></div>
+        <Link className="btn" to="/lawyer/authorities"><Library />Library & citation check</Link>
         {thread.length > 0 && <button className="btn" onClick={() => { abort.current?.abort(); setThread([]); setActive(null) }}><RotateCcw />New research</button>}
       </div>
       <div className="ws-grid" style={{ gridTemplateColumns: 'minmax(0, 1fr) 300px' }}>
