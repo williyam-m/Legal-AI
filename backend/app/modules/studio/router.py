@@ -23,7 +23,7 @@ from app.modules.india.catalog import LANGUAGES
 from app.modules.studio import authorities, consistency, drafting, evidence, library, proof, research, review, signatures
 from app.modules.studio import service as studio
 from app.modules.studio import templates as tpl
-from app.modules.studio import table_export, textops
+from app.modules.studio import table_export, textops, web_research
 from app.modules.studio.models import Draft, DraftTemplate, Playbook
 
 router = APIRouter(tags=["legal work"])
@@ -43,6 +43,24 @@ def _file(data: bytes, filename: str, mime: str) -> Response:
 
 
 # ================================================================= research
+@router.post("/research/web")
+async def research_web(body: web_research.WebQuery, principal: LawyerUser, db: DB) -> StreamingResponse:
+    await hit(f"research-web:{principal.id}", 15, 300)
+    await hit(f"research-web-team:{principal.tenant_id}", 120, 300)
+    await commit(db)  # Release the authentication transaction before waiting for external services.
+    result = await web_research.search(body)
+
+    async def events():
+        yield json.dumps({"type": "sources", **result}) + "\n"
+        if result["sources"]:
+            summary = await web_research.summarize(body, result["sources"])
+            yield json.dumps({"type": "summary", **summary}) + "\n"
+        yield json.dumps({"type": "done"}) + "\n"
+
+    return StreamingResponse(events(), media_type="application/x-ndjson",
+                             headers={"X-Accel-Buffering": "no", "Cache-Control": "private, no-store"})
+
+
 class ResearchAsk(BaseModel):
     question: str = Field(min_length=2, max_length=2000)
     case_id: uuid.UUID | None = None

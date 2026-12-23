@@ -10,6 +10,7 @@
     "tasks": "node tasks.mjs",
     "practice": "node practice.mjs",
     "operations": "node operations.mjs",
+    "research": "node research.mjs",
     "hearings": "node hearings.mjs",
     "session": "node session.mjs",
     "early-access": "node early-access.mjs"

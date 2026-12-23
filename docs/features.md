@@ -95,7 +95,11 @@ At **Review**, lawyers run background analyses on documents, drafts or pasted te
 * **Chronology**: a dated list of events built from every readable document in a case plus its filing date and hearings, each linked to the sentence it was taken from. Exports to Word.
 
 ## 10d. Research
-At **Research**, lawyers ask legal questions and get streamed answers drawn **only** from numbered sources: the legal guides, the IPC/CrPC/IEA → BNS/BNSS/BSA section map and, if chosen, the practice's own matters. Answers cite sources inline as [1], [2]; clicking a citation shows the exact passage. Citations to sources that weren't supplied are removed. Options: scope (law, matters or both), apply to a specific case's facts, focus on a state, answer language, and follow-up questions.
+**Research → Workspace** uses the practice library, legal guides, criminal law mappings and optionally the practice's matters. Choose a matter, state and answer language. Select a numbered citation to read the passage. Follow-up questions can refer to earlier answers.
+
+**Research → Web search** starts with an independent query. Search the public web or restrict results to a listed domain. Examples fill the form. Sending a search shares the entered terms with search engines, so omit confidential facts and personal details. Time filters reflect search engine estimates. The date of a result can differ from a judgment or commencement date.
+
+Open any source by title. Select a number in the AI summary to highlight the cited search excerpt. **Copy with sources** includes the findings, links and search time. The summary uses excerpts only. Check the full judgment or enactment and any later treatment before relying on it. If the model is unavailable or the evidence is insufficient, the source list remains available.
 
 ## 11. Documents
 Upload (PDF, images, Word, text; 20 MB; type checked by content) → background processing: text extraction (pypdf), OCR for scans/photos (Tesseract eng+tam), classification (FIR, chargesheet, court order, notice, agreement, ID…), field extraction (case/CNR/FIR numbers, sections, amounts in ₹ lakh/crore, dates, next date of hearing, courts, police stations; the model adds parties, deadlines and action items when available), summary, Aadhaar masking, memory indexing. A detected next date on a court order suggests a hearing to the lawyer.

@@ -1,0 +1,16 @@
+.web-research { max-width: 980px; overflow-wrap: anywhere; }
+.web-research .web-query { display: flex; align-items: stretch; gap: 10px; }
+.web-query .input { flex: 1; min-width: 0; }
+.web-research .web-title { width: fit-content; color: var(--fg); font-weight: 600; }
+.web-research .web-title:hover, .web-research .web-title:focus-visible { text-decoration: underline; }
+.web-research .web-title svg { display: inline-block; vertical-align: middle; }
+.web-research .web-toggle { display: none; }
+.web-research .source-card { gap: 8px; padding: 16px 18px; scroll-margin-bottom: 100px; }
+.web-research .source-card p { color: var(--fg-2); line-height: 1.65; }
+.web-research .source-card mark { color: var(--fg); background: color-mix(in srgb, var(--fg) 14%, transparent); }
+@media (max-width: 640px) {
+  .web-research .web-toggle { display: flex; }
+  .web-toggle[aria-expanded=false] + #web-options { display: none; }
+  .web-research .web-query { flex-direction: column; }
+  .web-query .input { flex: auto; }
+}

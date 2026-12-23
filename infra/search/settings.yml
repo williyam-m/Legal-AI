@@ -1,0 +1,23 @@
+# The container generates a fresh secret from this template on startup.
+use_default_settings:
+  engines:
+    keep_only: [duckduckgo, bing]
+
+general:
+  enable_metrics: false
+
+server:
+  secret_key: "ultrasecretkey"
+  image_proxy: false
+
+search:
+  autocomplete: ""
+  formats: [html, json]
+
+outgoing:
+  request_timeout: 6.0
+  max_request_timeout: 9.0
+
+engines:
+  - name: bing
+    disabled: false

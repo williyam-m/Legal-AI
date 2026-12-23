@@ -39,7 +39,8 @@
 | Calls | WebRTC (browser), signalling over the app WebSocket, Metered Open Relay TURN | Media stays peer-to-peer whenever possible |
 | Frontend | React 19, React Router 7, Vite, lucide icons, plain CSS design system | Small bundle, no UI framework lock-in |
 | Landing motion | three.js (lazy-loaded), a tiny scroll engine (`lib/scroll.js`) + CSS custom properties | Scroll-scrubbed 3D without an animation framework; three.js only loads on landing pages |
-| Infra | Docker Compose: postgres, redis, models (one-shot), api, worker, web (nginx) | One command to run |
+| Web research | SearXNG on a separate network shared with the API | Public queries and result excerpts stay separate from matter retrieval and workspace chat |
+| Infra | Docker Compose with postgres, redis, models (one-shot), websearch, api, worker and web (nginx) | One command to run |
 
 ## Design principles
 

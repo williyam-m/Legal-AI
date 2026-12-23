@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     models_dir: str = "/models"
     court_feed_url: str = ""
     court_feed_token: str = ""
+    web_search_url: str = ""
     max_upload_mb: int = 20
     jobs_eager: bool = False  # run background jobs inline (tests)
     rate_limits_enabled: bool = True

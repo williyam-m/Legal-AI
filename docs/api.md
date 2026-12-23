@@ -173,6 +173,11 @@ Realtime: `handover.updated {id, client_id, status, conversation_id?}` to the cl
 | POST | `/analyses/{id}/to-draft` | lawyer | Save a translation as a draft |
 | GET | `/analyses/{id}/export` | lawyer | Word report / redline, or CSV for tables |
 | POST | `/research/ask` | lawyer | `{question, scope: all\|law\|matter, case_id?, history?, language?, jurisdiction?}` → NDJSON: `sources`, `delta`…, `done` |
+| POST | `/research/web` | practice | Public query only. Returns numbered HTTPS links and excerpts, followed by an AI summary when available. |
+
+For web research, send `query` (2–400 characters), optional `site` (`any`, `gov.in`, `sci.gov.in`, `indiacode.nic.in` or `ecourts.gov.in`), optional `time_range` (`any`, `day`, `month` or `year`) and optional `language` for the summary. Additional properties, including matter IDs and history, return 422.
+
+The NDJSON stream starts with `sources`, `searched_at` and a `partial` indicator for upstream errors. If there are results, a `summary` event contains `findings` with a `point`, one-based `source` and corresponding `quote` from the excerpt. Its status is `ready`, `insufficient` or `unavailable`. The last event is `done`. HTTP 503 indicates a disabled or unavailable search service. The five-minute limits are 15 requests per user and 120 per practice.
 
 ## Documents
 | Method | Path | Notes |

@@ -2,8 +2,9 @@
    the practice's own matters), with every citation linked to the passage it relies on. */
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { BookOpenCheck, Copy, ExternalLink, FileText, Gavel, Library, RotateCcw, Scale, Search, Send } from 'lucide-react'
-import { Empty, Field, Markdown, useToast } from '../../components/ui'
+import { BookOpenCheck, Copy, ExternalLink, FileText, Gavel, Globe, Library, RotateCcw, Scale, Search, Send } from 'lucide-react'
+import { Empty, Field, Markdown, Tabs, useToast } from '../../components/ui'
+import WebResearch from './WebResearch'
 import { TemplateShelf } from '../../components/PracticeTools'
 import { useMatters } from '../../components/Workspace'
 import { api, readNdjson } from '../../lib/api'
@@ -55,6 +56,7 @@ export default function ResearchPage() {
   const catalog = useCatalog()
   const states = useStates()
   const matters = useMatters()
+  const [mode, setMode] = useState('workspace')
   const [question, setQuestion] = useState('')
   const [scope, setScope] = useState('all')
   const [caseId, setCaseId] = useState('')
@@ -107,10 +109,18 @@ export default function ResearchPage() {
   return (
     <div className="page wide" style={{ maxWidth: 1300 }}>
       <div className="page-head">
-        <div><h1>Research</h1><p>Ask a legal question. Answers come only from the sources shown, and every statement links to its source.</p></div>
+        <div><h1>Research</h1><p>Find legal sources and check the passages behind each answer.</p></div>
         <Link className="btn" to="/lawyer/authorities"><Library />Library & citation check</Link>
-        {thread.length > 0 && <button className="btn" onClick={() => { abort.current?.abort(); setThread([]); setActive(null) }}><RotateCcw />New research</button>}
+        {mode === 'workspace' && thread.length > 0 && <button className="btn" onClick={() => { abort.current?.abort(); setThread([]); setActive(null) }}><RotateCcw />New research</button>}
       </div>
+      <Tabs value={mode} onChange={setMode} tabs={[
+        { value: 'workspace', label: <><Library size={15} />Workspace</> },
+        { value: 'web', label: <><Globe size={15} />Web search</> },
+      ]} />
+      <div className="mt-16" hidden={mode !== 'web'}>
+        <WebResearch languages={catalog?.languages} preferred={user.preferred_language} />
+      </div>
+      <div className="mt-16" hidden={mode !== 'workspace'}>
       <div className="ws-grid" style={{ gridTemplateColumns: 'minmax(0, 1fr) 300px' }}>
         <div className="col gap-16">
           {thread.length === 0 ? (
@@ -193,6 +203,7 @@ export default function ResearchPage() {
           </div>
           <p className="tiny muted">Answers never cite a source that isn't listed. If the sources don't cover the question, the answer says so.</p>
         </aside>
+      </div>
       </div>
     </div>
   )

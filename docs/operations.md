@@ -19,6 +19,7 @@ Created by `./scripts/bootstrap.sh` from `.env.example` with random secrets (nev
 | `RATE_LIMITS_ENABLED` | Defaults to true. Required in production. |
 | `POSTGRES_*`, `REDIS_PASSWORD`, `*_PORT` | Data services (bound to 127.0.0.1) |
 | `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | Any OpenAI-compatible endpoint; default local Ollama `qwen2.5:3b` |
+| `WEB_SEARCH_URL` | Leave unset in Compose for the bundled search service. Set an empty value to disable public research or supply an HTTPS SearXNG search endpoint. |
 | `EMBED_MODEL`, `EMBED_DIM` | Embedding model and size (`bge-m3`, 1024). Changing the size requires a migration |
 | `STT_MODEL`, `TTS_ENABLED` | Speech-to-text model size; text-to-speech on/off |
 | `STUN_URLS`, `TURN_URLS`, `TURN_STATIC_AUTH_SECRET` | Call connectivity (Metered Open Relay by default) |
@@ -38,6 +39,16 @@ Start-up order: postgres & redis (healthy) → `models` downloads speech models 
 
 Development: `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d` mounts the backend code with auto-reload (polling, so it works on macOS VMs). Frontend: `cd frontend && npm install && npm run dev` → http://localhost:5181 (proxies `/api` to :8100).
 
+## Public web search
+
+The default Compose stack starts a digest-pinned SearXNG service on a separate network with the API. It has no host port, database credentials or access to uploaded files. Its [configuration](../infra/search/settings.yml) enables DuckDuckGo and Bing. The image replaces the template secret at startup. Container logging is disabled because upstream errors can contain query terms.
+
+For an upgrade, rebuild the API image with `docker compose build models` and the web image with `docker compose build web`. Start the stack with `docker compose up -d`. No additional database migration or search key is needed. Outside Compose the API defaults to disabled. A custom instance must accept [SearXNG form POST requests with JSON output](https://docs.searxng.org/dev/search_api.html) over HTTPS, without redirects, query parameters or credentials in the URL.
+
+Only an explicit public search sends terms and filters to search engines. The configured language model receives the query and selected public excerpts. The application does not save search history in the database. Review the logging and retention practices of any external providers. To stop search requests, set `WEB_SEARCH_URL=` and recreate the API.
+
+Check the service with `docker compose ps websearch` and a public query under **Research → Web search**. Results depend on network access and engine availability. An incomplete search can still yield usable links. Check the model if links appear without a summary. Workspace research remains available during external outages.
+
 ## Seeding
 `docker compose exec api python -m app.seed.run` (`--no-demo` for guides only). Demo accounts: clients `ravi.kumar@demo.legalai.in`, `divya.s@demo.legalai.in`; lawyers e.g. `karthik.subramanian@demo.legalai.in`, `priya.raman@demo.legalai.in` (all with `DEMO_PASSWORD`). Ravi has an active cheque-bounce case with Adv. Karthik, including a hearing, tasks and planned reminders.
 
@@ -55,6 +66,7 @@ Use a disposable seeded database. Install both JavaScript projects with `npm ci 
 | Client and practice workflow | `cd e2e && BASE=http://localhost:5180 CHECK_EXTRACTION=1 npm run tasks` | IST deadlines, case picker, reminder actions, scoped AI answers, uploads and source review. Requires the worker and a seeded hearing within 14 days. |
 | Practice tools | `cd e2e && BASE=http://localhost:5180 npm run practice` | Board, evidence, file review, team ownership, signing and billing |
 | Practice operations | `cd e2e && BASE=http://localhost:5180 npm run operations` | Use a disposable seeded workspace with a worker. Covers client isolation, contracts, private notes, ZIP, workflows, templates, dispatches, docket, citation reports and tracked changes. |
+| Web research | `cd e2e && BASE=http://localhost:5180 npm run research` | Intercepts external searches and checks request isolation, filters, citations, clipboard, desktop and mobile views and fallback states. |
 | Hearing changes | `cd e2e && BASE=http://localhost:5180 npm run hearings` | Two device time zones, private and client tasks, fixed dates, adjournment, stale edits, mobile and dark mode |
 | Preparation benchmark | `docker compose exec -T -e LEGALAI_TEST_DB=1 api python -m scripts.benchmark_preparation` | Creates 10,000 tasks in a temporary transaction and checks visibility counts. Measures 30 warm service calls per scenario and rolls back. Excludes HTTP and browser rendering. |
 | Session recovery | `cd e2e && BASE=http://localhost:5180 npm run session` | Simulated throttling, concurrent tabs, cookie expiry |

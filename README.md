@@ -83,7 +83,7 @@ See the hearing workflow in the full workspace. [Review preparation deadlines on
 - **Team & handovers**: add lawyers and support staff to your practice, and hand a client to a colleague (and back) in one step. The conversation, call history, cases, documents, calendar entries and reminders move together, with a handover brief saved to the case file. Clients can ask to switch, too.
 - **Drafting**: legal notices, agreements, bail applications, consumer complaints and affidavits from Indian templates, your own precedents or plain instructions. Names, dates, amounts and sections are filled from the case; anything missing is left as a highlighted blank. Edit with versions, rewrite a selected clause, draft in Indian languages, share with the client for approval and export to Word.
 - **Review**: check agreements clause by clause against your playbook (with suggested wording you can apply to a draft), pull the same details from many documents into one table, compare two versions with a redline, translate side by side, and build a case chronology - every point linked to the exact text it came from.
-- **Research**: ask legal questions and get answers drawn only from Indian-law guides, the IPC/CrPC → BNS/BNSS map and your own matters, with each statement cited to its source.
+- **Research** answers questions from the practice library, Indian-law guides, criminal law mappings and selected matters. Choose **Web search** for public sources, filter by website and time range, then inspect the excerpts behind the AI summary or copy the findings with links.
 - **Client portal included**: clients see their stages, hearings and to-dos, so they call you less and trust you more.
 
 ### The AI assistant
@@ -169,7 +169,7 @@ Press **⌘ J** (Mac) or **Ctrl J** (Windows/Linux), or click **Ask Legal AI** i
 - Document links grant temporary access to anyone holding the link. Aadhaar-like numbers are masked in extracted text. Review original files separately before sharing.
 - The assistant shares facts from the lawyer's records and general legal information only. Anything needing legal judgement goes to the lawyer.
 - Every assistant action is logged for the lawyer.
-- AI models run locally by default, so case data does not leave your infrastructure.
+- AI models run locally by default. Web search sends the terms you submit to external search engines. Keep client information out of public queries. The app leaves files, matter context and workspace history out of these requests.
 - Legal AI provides general legal information and connects people with independent advocates; it is not a law firm and does not give legal advice.
 
 ---
@@ -200,11 +200,13 @@ ollama pull bge-m3
 # 2. Create .env with strong random secrets (never overwrites an existing file)
 ./scripts/bootstrap.sh
 
-# 3. Start everything: postgres, redis, speech models, api, worker, web
+# 3. Start the database, cache, speech models, web search, API, worker and web app
 docker compose up -d --build
 ```
 
 Open **http://localhost:5180**.
+
+In the lawyer workspace, open **Research → Web search**. Compose includes the search service without a separate search API key. See [web search configuration](docs/operations.md#public-web-search) to disable external searches or connect a different instance.
 
 With `DEMO_MODE=true` (the default in `.env.example`) the database is seeded with sample lawyers, clients and a case so you can explore straight away; the sample accounts are listed on the sign-in page (password from `DEMO_PASSWORD`). Set `DEMO_MODE=false` for a clean install.
 
@@ -235,6 +237,7 @@ BASE=http://localhost:5180 CHECK_EXTRACTION=1 npm run tasks
 BASE=http://localhost:5180 npm run practice
 BASE=http://localhost:5180 npm run hearings
 BASE=http://localhost:5180 npm run operations
+BASE=http://localhost:5180 npm run research
 BASE=http://localhost:5180 npm run overflow
 BASE=http://localhost:5180 npm run pages                # every page as guest, lawyer and client (desktop + mobile)
 BASE=http://localhost:5180 npm run live                 # two browsers: live chat, voice call, video call with screen sharing + transcript, assistant call
