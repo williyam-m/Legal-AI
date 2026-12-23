@@ -9,6 +9,7 @@ from datetime import date
 from typing import Literal
 
 from fastapi import APIRouter, Query
+from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field, HttpUrl, field_validator, model_validator
 from sqlalchemy import func, literal_column, select
 from sqlalchemy.dialects.postgresql import insert
@@ -192,11 +193,15 @@ def references(text: str):
 
 async def check(db, principal, text):
     await hit(f"citations:{principal.id}", 30, 300)
+    return await check_edition(db, principal.tenant_id, text)
+
+
+async def check_edition(db, tenant_id, text):
     refs = references(text)
     if not refs:
         return []
     keys = {key(r["citation"]) for r in refs}
-    stmt = select(Authority).where(Authority.tenant_id == principal.tenant_id, Authority.lookup_key.in_(keys))
+    stmt = select(Authority).where(Authority.tenant_id == tenant_id, Authority.lookup_key.in_(keys))
     # Stream full judgments in small groups. Return only the quoted context to the browser.
     stream = await db.stream_scalars(stmt.execution_options(yield_per=4))
     async for source in stream:
@@ -259,3 +264,40 @@ async def assess_claim(item_id: uuid.UUID, body: Proposition, principal: LawyerU
     await commit(db)
     excerpts = ranked_passages(source["body"], body.claim)
     return {**await assess(body.claim, excerpts), "excerpts": excerpts}
+
+
+def citation_report(src, rows):
+    from app.modules.studio import service as studio
+
+    limit = len(src["text"]) >= studio.MAX_SOURCE_CHARS
+    notice = ("Only the first 120,000 characters were scanned. " if limit else "") + (
+        "Compared recognized citations with this practice’s editions only. "
+        "Confirm identity, legal effect and reasoning in the original sources. "
+        "Exact wording ignores whitespace. Unmatched references may be absent from the library.")
+    for row in rows:
+        status = row.get("match", {}).get("status")
+        row["attention"] = (
+            "Unresolved" if not status else
+            "Check authority status" if status in ("overruled", "repealed", "amended") else
+            "Check wording" if row.get("quote_result") == "Wording not found" else
+            "Review context" if row.get("quote_result") != "Exact wording" else "Quote matched"
+        )
+    summary = {"references": len(rows), "unresolved": sum("match" not in r for r in rows),
+               "attention": sum(r["attention"] != "Quote matched" for r in rows)}
+    return jsonable_encoder({"name": src["name"], "references": rows, "notice": notice, "summary": summary})
+
+
+def export_report(report):
+    from app.modules.studio import textops
+
+    rows = report["references"]
+    sections = [(report["name"], [report["notice"], f"{len(rows)} references recognized"])]
+    for row in rows:
+        paragraphs = [row["attention"], row["context"]]
+        if match := row.get("match"):
+            paragraphs.extend([f"{match['title']} · {match['status']} · {match['as_of']}", match["source_url"],
+                               row["quote_result"], row["excerpt"]])
+        else:
+            paragraphs.append("Unresolved in this library")
+        sections.append((f"Line {row['line']} · {row['citation']}", paragraphs))
+    return textops.build_report_docx("Citation review", sections)

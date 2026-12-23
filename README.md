@@ -64,6 +64,9 @@ See the hearing workflow in the full workspace. [Review preparation deadlines on
 
 ### For lawyers
 
+- Use **Contracts** to review a specific version, collect internal approvals, record execution and follow renewal dates. **Workflows** turns a reusable plan into dated tasks with progress on the case.
+- In **Cases**, compare a pasted cause list with saved CNRs and review court records. A configured provider supports optional daily checks. **Dispatches** tracks manually entered shipment updates and proof.
+- Organize files with private labels and passage notes, download a case ZIP, save citation reports and export comparisons as Word tracked changes. The [practice guide](docs/practice-operations.md) explains how to use these tools and who can access each record.
 - Open **Tasks** to search practice work and client requests, review overdue items and send a request directly from a hearing. **Hearing prep** flags calendar overlaps, outstanding documents and tasks due at or after the hearing. Times use IST.
 - Check an extracted hearing date against the source file and enter a time in IST. Link preparation to a particular hearing or keep it on the whole case. When a hearing moves, review the original and proposed dates side by side. Only the deadlines you select will change.
 - Open **Tasks → Review files** to accept a requested file or explain what needs correcting. While it waits for review, the client sees the submission as received and reminders pause.
@@ -231,6 +234,7 @@ BASE=http://localhost:5180 npm run session
 BASE=http://localhost:5180 CHECK_EXTRACTION=1 npm run tasks
 BASE=http://localhost:5180 npm run practice
 BASE=http://localhost:5180 npm run hearings
+BASE=http://localhost:5180 npm run operations
 BASE=http://localhost:5180 npm run overflow
 BASE=http://localhost:5180 npm run pages                # every page as guest, lawyer and client (desktop + mobile)
 BASE=http://localhost:5180 npm run live                 # two browsers: live chat, voice call, video call with screen sharing + transcript, assistant call

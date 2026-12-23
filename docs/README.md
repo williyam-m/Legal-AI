@@ -7,6 +7,7 @@
 | [database.md](database.md) | Database schema, tables, relationships, indexes |
 | [features.md](features.md) | End-to-end feature workflows (directory, engagements, cases, chat, calls, assistant, reminders, documents, memory, calendar, voice, scroll-linked 3D landing pages) |
 | [operations.md](operations.md) | Configuration, running locally, seeding, testing, troubleshooting, production checklist |
+| [practice-operations.md](practice-operations.md) | Contracts, workflows, docket monitoring, dispatches, file organization and review exports |
 
 ## Product in one paragraph
 

@@ -202,6 +202,14 @@ async def google_pull_all(ctx: dict[str, Any]) -> None:
             log.exception("google pull failed")
 
 
+async def practice_sweep(ctx: dict[str, Any]) -> None:
+    from app.modules.cases import contracts, court_records
+
+    async with session_scope() as db:
+        await contracts.renewal_alerts(db)
+    await court_records.sweep()
+
+
 TASKS = {
     fn.__name__: fn
     for fn in (

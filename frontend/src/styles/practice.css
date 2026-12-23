@@ -1,0 +1,21 @@
+.practice-page, .practice-run, .file-work, .record-notes { overflow-wrap: anywhere; }
+.practice-columns, .practice-search, .workflow-fields { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) minmax(255px, 34%); align-items: start; }
+.practice-search { align-items: end; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.practice-columns > *, .practice-search > *, .workflow-fields > *, .file-work > * { min-width: 0; }
+.practice-page summary, .practice-run summary { cursor: pointer; }
+.practice-run + .practice-run { border-top: 1px solid var(--line); padding-top: 12px; }
+.contract-steps { display: flex; flex-wrap: wrap; gap: 4px; list-style: none; padding: 0; }
+.contract-steps li { flex: 1 1 112px; padding: 12px; border-radius: 8px; background: var(--bg-soft); font-weight: 500; }
+.contract-steps li[aria-current] { background: var(--invert-bg); color: var(--invert-fg); }
+.contract-steps li span { font: 11px var(--mono); margin-right: 8px; opacity: .7; }
+.workflow-step { border-top: 1px solid var(--line); padding-top: 16px; }
+.workflow-fields { grid-template-columns: minmax(64px,.65fr) repeat(2,minmax(0,1fr)); gap: 8px; }
+.workflow-fields .select, .workflow-fields .input { padding-left: 8px; }
+@media (max-width: 880px) {
+  .practice-columns, .practice-search { grid-template-columns: minmax(0,1fr); }
+}
+@media (max-width: 500px) {
+  .workflow-fields { grid-template-columns: minmax(74px,.65fr) minmax(0,1fr); }
+  .workflow-fields > :last-child { grid-column: 1/-1; }
+  .contract-steps li { font-size: 12px; padding: 8px; }
+}

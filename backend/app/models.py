@@ -6,6 +6,7 @@ from app.modules.calendar.models import CalendarConnection, CalendarEvent
 from app.modules.calls.models import Call
 from app.modules.cases.fee_models import FeeEntry, Invoice, Payment
 from app.modules.cases.models import Case, CaseEvent, CaseNote, CaseTask, CourtRecord, Hearing
+from app.modules.cases.operations_models import Contract, Dispatch, PracticeTemplate, WorkflowRun
 from app.modules.chat.models import Conversation, ConversationParticipant, Message
 from app.modules.documents.models import Document
 from app.modules.engagements.models import Engagement
@@ -18,6 +19,7 @@ from app.modules.studio.models import Analysis, Authority, CaseProof, Draft, Dra
 from app.modules.tenants.models import Tenant, TenantMember
 
 __all__ = [
+    "Contract", "Dispatch", "PracticeTemplate", "WorkflowRun",
     "FeeEntry", "Invoice", "Payment",
     "Authority", "CourtRecord", "DraftSignature",
     "Analysis", "AssistantAction", "AssistantSettings", "Base", "CalendarConnection", "CalendarEvent", "Call",

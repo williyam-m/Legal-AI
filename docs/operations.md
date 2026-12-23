@@ -2,7 +2,9 @@
 
 ## Upgrading an existing workspace
 
-Back up PostgreSQL, uploaded files and the separate encryption keys first. For `0013`, pause the previous API and workers, build the new images, run `docker compose run --rm --no-deps api migrate` with PostgreSQL available, then start the updated API, worker and web services. The API entrypoint also runs migrations on startup. Check `/api/health/ready` and worker logs before resuming use. Allow time for the index build on large task tables. Existing deadlines and hearing dates stay unchanged. A schema downgrade drops links and revisions. Restore a matching backup if you need to recover that information.
+Back up PostgreSQL, uploaded files and the separate encryption keys first. For `0014`, pause the previous API and workers, build the new images, run `docker compose run --rm --no-deps api migrate` with PostgreSQL available, then start the updated API, worker and web services. The API entrypoint also runs migrations on startup. Check `/api/health/ready` and worker logs before resuming use. Existing deadlines and hearing dates stay unchanged. Downgrading to `0013` drops contracts, shared templates, workflow runs, dispatches, file labels, annotations and watch settings. Restore a matching backup to recover that information.
+
+See [practice operations](practice-operations.md) for renewal notifications, court provider configuration, opt-in monitoring, access rules and record retention.
 
 ## Configuration (`.env`)
 Created by `./scripts/bootstrap.sh` from `.env.example` with random secrets (never overwrites an existing file).
@@ -52,6 +54,7 @@ Use a disposable seeded database. Install both JavaScript projects with `npm ci 
 | Python and database tests | `docker compose exec -T -e LEGALAI_TEST_DB=1 api python -m pytest -q -p no:cacheprovider -o asyncio_default_fixture_loop_scope=function` | Request validation, permissions, deadlines, reminders, dashboard totals, encryption and rotation. Omit the opt-in flag to skip database tests. |
 | Client and practice workflow | `cd e2e && BASE=http://localhost:5180 CHECK_EXTRACTION=1 npm run tasks` | IST deadlines, case picker, reminder actions, scoped AI answers, uploads and source review. Requires the worker and a seeded hearing within 14 days. |
 | Practice tools | `cd e2e && BASE=http://localhost:5180 npm run practice` | Board, evidence, file review, team ownership, signing and billing |
+| Practice operations | `cd e2e && BASE=http://localhost:5180 npm run operations` | Use a disposable seeded workspace with a worker. Covers client isolation, contracts, private notes, ZIP, workflows, templates, dispatches, docket, citation reports and tracked changes. |
 | Hearing changes | `cd e2e && BASE=http://localhost:5180 npm run hearings` | Two device time zones, private and client tasks, fixed dates, adjournment, stale edits, mobile and dark mode |
 | Preparation benchmark | `docker compose exec -T -e LEGALAI_TEST_DB=1 api python -m scripts.benchmark_preparation` | Creates 10,000 tasks in a temporary transaction and checks visibility counts. Measures 30 warm service calls per scenario and rolls back. Excludes HTTP and browser rendering. |
 | Session recovery | `cd e2e && BASE=http://localhost:5180 npm run session` | Simulated throttling, concurrent tabs, cookie expiry |

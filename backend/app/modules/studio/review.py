@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
+from collections import Counter
 from datetime import date
 from typing import Any
 
@@ -22,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai import llm
 from app.core.errors import AppError, bad_request
+from app.core.realtime import publish_after_commit
 from app.core.text import clip, detect_script_language
 from app.core.timeutil import now_utc, to_ist
 from app.modules.cases.models import Case, Hearing
@@ -29,7 +31,7 @@ from app.modules.documents.analysis import DATE_NUM_RE, DATE_TXT_RE, _to_date, f
 from app.modules.documents.models import Document
 from app.modules.studio import service as studio
 from app.modules.studio import templates as tpl
-from app.modules.studio import textops
+from app.modules.studio import authorities, textops
 from app.modules.studio.models import Analysis
 
 log = logging.getLogger(__name__)
@@ -40,6 +42,7 @@ KINDS = {
     "compare": "Version comparison",
     "translate": "Translation",
     "chronology": "Chronology",
+    "citations": "Citation check",
 }
 MAX_TABLE_DOCS = 15
 MAX_TABLE_COLUMNS = 10
@@ -123,16 +126,22 @@ async def create(db: AsyncSession, principal: Any, *, kind: str, title: str | No
                                "text": d.text_content[:60_000]})
         title = title or f"Chronology - {case.title}"
     else:
-        needed = {"review": 1, "translate": 1, "compare": 2, "table": 1}[kind]
+        needed = {"citations": 1, "review": 1, "translate": 1, "compare": 2, "table": 1}[kind]
         if len(sources) < needed:
             raise bad_request("Choose two versions to compare." if kind == "compare" else "Choose a document to work on.")
         limit = MAX_TABLE_DOCS if kind == "table" else needed
         for spec in sources[:limit]:
+            if spec.get("type") != "text" and not spec.get("id"):
+                raise bad_request("Select a source for each document.")
             src = await studio.load_source(db, principal, spec)
+            if case and src.get("case_id") and src["case_id"] != str(case.id):
+                raise bad_request("Choose a source from this case.")
             if kind == "table":
                 src["text"] = src["text"][:60_000]
             inputs.append(src)
-        if kind == "review":
+        if kind == "citations":
+            title = title or f"Citation check - {inputs[0]['name']}"
+        elif kind == "review":
             params["playbook"] = await _playbook_snapshot(db, principal, params)
             title = title or f"{inputs[0]['name']} - {params['playbook']['name']}"
         elif kind == "compare":
@@ -182,7 +191,11 @@ async def run(db: AsyncSession, analysis_id: uuid.UUID) -> None:
     if a is None or a.status != "processing":
         return
     try:
-        if a.kind == "review":
+        if a.kind == "citations":
+            src = a.inputs[0]
+            refs = await authorities.check_edition(db, a.tenant_id, src["text"])
+            result = authorities.citation_report(src, refs)
+        elif a.kind == "review":
             result = await _review(a)
         elif a.kind == "table":
             result = await _table(a)
@@ -205,7 +218,7 @@ async def run(db: AsyncSession, analysis_id: uuid.UUID) -> None:
     await notify(db, a.created_by, kind="analysis.ready" if a.status == "ready" else "analysis.failed",
                  title=f"{KINDS.get(a.kind, 'Review')} {'ready' if a.status == 'ready' else 'failed'}: {clip(a.title, 120)}",
                  body=a.error or "", link=f"/lawyer/review/{a.id}", tenant_id=a.tenant_id)
-    await studio.push([a.created_by], "analysis.updated", {"id": str(a.id), "status": a.status, "kind": a.kind})
+    publish_after_commit(db, [a.created_by], "analysis.updated", {"id": str(a.id), "status": a.status, "kind": a.kind})
 
 
 # ---------------------------------------------------------------- playbook review
@@ -356,11 +369,13 @@ async def _table(a: Analysis) -> dict[str, Any]:
             ("human", "Columns:\n" + "\n".join(f"- {c}" for c in columns) + f"\n\nDocument: {src['name']}\n\n{excerpt}"),
         ], max_tokens=900)
         cells: dict[str, Any] = {}
-        if data:
-            used_model = True
-            lowered = {str(k).strip().lower(): v for k, v in data.items()}
+        lowered = {str(k).strip().lower(): v for k, v in data.items()} if isinstance(data, dict) else {}
         for col in columns:
-            raw = lowered.get(col.lower()) if data else None
+            raw = lowered.get(col.lower())
+            if not isinstance(raw, (dict, str)):
+                cells[col] = {"value": "", "quote": "", "ref": None, "status": "unavailable"}
+                continue
+            used_model = True
             if isinstance(raw, str):
                 raw = {"value": raw, "quote": ""}
             value = clip(str((raw or {}).get("value") or "").strip(), 400) if isinstance(raw, dict) else ""
@@ -491,6 +506,25 @@ async def translate_text(text: str, target: str) -> str | None:
     return "\n\n".join(translated)
 
 
+_FIGURE = re.compile(r"[+\-−]?\d+(?:[.,:/\-]\d+)*(?:[%‰])?")
+
+
+def translation_checks(source: str, translation: str, target: str) -> dict:
+    # Preserve punctuation, signs and repeated amounts. Report changes even in fluent output.
+    left = Counter(_FIGURE.findall(source))
+    right = Counter(_FIGURE.findall(translation))
+    flags = []
+    if left != right:
+        for label, differences in (("Missing or changed", left-right), ("Added or changed", right-left)):
+            if differences:
+                flags.append(label + " · " + ", ".join(differences.elements()))
+    elif _FIGURE.findall(source) != _FIGURE.findall(translation):
+        flags.append("Figures appear in a different order")
+    if any(c.isalpha() for c in source) and (source == translation or not _script_ok(translation, target)):
+        flags.append("Check for untranslated text")
+    return {"source": source, "translation": translation, "checked": not flags, "flags": flags}
+
+
 async def _translate(a: Analysis) -> dict[str, Any]:
     src = a.inputs[0]
     target = (a.params or {}).get("target_language", "en")
@@ -499,7 +533,7 @@ async def _translate(a: Analysis) -> dict[str, Any]:
     if source_lang == target:
         raise bad_request("This document already appears to be in that language.")
     translated = await translate_paragraphs(paras, target, source_lang)
-    pairs = [{"source": s, "translation": t, "checked": _script_ok(t, target) or t == s} for s, t in zip(paras, translated)]
+    pairs = [translation_checks(s, t, target) for s, t in zip(paras, translated, strict=True)]
     return {"source_language": source_lang, "target_language": target, "document": src["name"], "pairs": pairs,
             "summary": {"paragraphs": len(pairs), "flagged": sum(1 for p in pairs if not p["checked"])}}
 
@@ -622,11 +656,19 @@ async def apply_suggestion(db: AsyncSession, principal: Any, a: Analysis, index:
 
 
 # ---------------------------------------------------------------- export
-def export(a: Analysis) -> tuple[bytes, str, str]:
+def csv_cell(value: str | None) -> str:
+    # Treat pasted filenames, column names, quotations and model output as data.
+    value = value or ""
+    return "'" + value if value.lstrip().startswith(("=", "+", "-", "@")) else value
+
+
+def export(a: Analysis, *, evidence: bool = False) -> tuple[bytes, str, str]:
     """(bytes, filename, mime) for an analysis."""
     r = a.result or {}
     safe = re.sub(r"[^\w\- ]+", "", a.title).strip()[:80] or "analysis"
     docx_mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    if a.kind == "citations":
+        return authorities.export_report(r), f"{safe}.docx", docx_mime
     if a.kind == "table":
         import csv
         import io
@@ -634,10 +676,20 @@ def export(a: Analysis) -> tuple[bytes, str, str]:
         buf = io.StringIO()
         writer = csv.writer(buf)
         cols = r.get("columns") or []
-        writer.writerow(["Document", *cols])
+        if evidence:
+            writer.writerow(["Document", "Column", "Answer", "Quote status", "Reference", "Source text"])
+        else:
+            writer.writerow(["Document", *map(csv_cell, cols)])
         for row in r.get("rows") or []:
-            writer.writerow([row["document"], *[(row["cells"].get(c) or {}).get("value", "") for c in cols]])
-        return ("\ufeff" + buf.getvalue()).encode("utf-8"), f"{safe}.csv", "text/csv; charset=utf-8"
+            if evidence:
+                for col in cols:
+                    cell = row["cells"].get(col) or {}
+                    writer.writerow(map(csv_cell, [row["document"], col, cell.get("value", ""),
+                        cell.get("status", ""), cell.get("ref") or "", cell.get("quote") or ""]))
+            else:
+                writer.writerow(map(csv_cell, [row["document"], *[(row["cells"].get(c) or {}).get("value") for c in cols]]))
+        suffix = " - sources" if evidence else ""
+        return ("\ufeff" + buf.getvalue()).encode("utf-8"), f"{safe}{suffix}.csv", "text/csv; charset=utf-8"
     if a.kind == "compare":
         labels = tuple(r.get("labels") or ["Original", "Revised"])
         return textops.build_redline_docx(a.title, {**r, "stats": r.get("summary") or {}}, labels=labels), f"{safe} - redline.docx", docx_mime

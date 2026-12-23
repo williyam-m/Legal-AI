@@ -26,6 +26,7 @@ class WorkerSettings:
         cron(tasks.outreach_sweep, second={0}, run_at_startup=True),          # every minute
         cron(tasks.stale_calls, minute=set(range(0, 60, 2)), second={30}),    # every 2 minutes
         cron(tasks.backfill_embeddings, minute=set(range(0, 60, 5)), second={15}, run_at_startup=True),
+        cron(tasks.practice_sweep, minute=set(range(0, 60, 5)), second={45}),
         cron(tasks.google_pull_all, minute={7, 37}),
     ]
     on_startup = startup

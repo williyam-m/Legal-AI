@@ -79,6 +79,7 @@ async function signIn(page, email) {
 }
 
 const LAWYER = ['/lawyer', '/lawyer/requests', '/lawyer/clients', '/lawyer/cases', '/lawyer/tasks', '/lawyer/tasks?view=hearings', '/lawyer/calendar', '/lawyer/messages',
+  '/lawyer/contracts', '/lawyer/workflows', '/lawyer/dispatches', '/lawyer/cases?view=docket',
   '/lawyer/calls', '/lawyer/documents', '/lawyer/drafts', '/lawyer/drafts/new', '/lawyer/review', '/lawyer/research',
   '/lawyer/assistant', '/lawyer/assistant?tab=reminders', '/lawyer/assistant?tab=activity', '/lawyer/guides', '/lawyer/profile']
 const CLIENT = ['/client', '/client/find-lawyer', '/client/lawyers', '/client/cases', '/client/tasks', '/client/tasks?view=hearings', '/client/calendar', '/client/messages',

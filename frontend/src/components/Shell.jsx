@@ -1,6 +1,7 @@
 import { Suspense, useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
+  FileSignature, Package, Workflow,
   Bell, BookOpen, Bot, Briefcase, CalendarDays, FileText, Home, Inbox, ListChecks, LogOut, Menu, MessageSquare, Moon,
   PenLine, Phone, Scale, Search, Settings, ShieldCheck, Sun, UserCog, UserRound, Users,
 } from 'lucide-react'
@@ -28,6 +29,9 @@ const LAWYER_NAV = [
   { to: '/lawyer/drafts', label: 'Drafting', icon: PenLine },
   { to: '/lawyer/review', label: 'Review', icon: ShieldCheck },
   { to: '/lawyer/research', label: 'Research', icon: Scale },
+  { to: '/lawyer/contracts', label: 'Contracts', icon: FileSignature },
+  { to: '/lawyer/workflows', label: 'Workflows', icon: Workflow },
+  { to: '/lawyer/dispatches', label: 'Dispatches', icon: Package },
   { section: 'Assistant' },
   { to: '/lawyer/assistant', label: 'My assistant', icon: Bot },
   { to: '/lawyer/guides', label: 'Law library', icon: BookOpen },

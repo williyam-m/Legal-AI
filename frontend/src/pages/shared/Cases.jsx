@@ -7,6 +7,7 @@ import { useAuth } from '../../lib/auth'
 import { fmtDateTime, untilText } from '../../lib/format'
 import { useApi, useCatalog, useDebounced } from '../../lib/hooks'
 
+const Docket = lazy(() => import('../lawyer/Docket'))
 const CaseBoard = lazy(() => import('../lawyer/CaseBoard'))
 
 export function NewCaseModal({ onClose, clientId }) {
@@ -74,13 +75,14 @@ export default function Cases() {
   const { isLawyer } = useAuth()
   const catalog = useCatalog()
   const [params, setParams] = useSearchParams()
+  const docket = isLawyer && params.get('view') === 'docket'
   const board = isLawyer && params.get('view') === 'board'
   const [status, setStatus] = useState('active')
   const [area, setArea] = useState('')
   const [q, setQ] = useState('')
   const [creating, setCreating] = useState(params.get('new') === '1')
   const dq = useDebounced(q, 300)
-  const { data, error, reload } = useApi(board ? null : '/cases', { query: { status: status === 'all' ? undefined : status, practice_area: area, q: dq } })
+  const { data, error, reload } = useApi(board || docket ? null : '/cases', { query: { status: status === 'all' ? undefined : status, practice_area: area, q: dq } })
   const base = isLawyer ? '/lawyer' : '/client'
 
   return (
@@ -89,9 +91,9 @@ export default function Cases() {
         <div><h1>{isLawyer ? 'Cases' : 'My cases'}</h1><p>{isLawyer ? 'Every matter in your practice, with its stage and next date.' : 'Follow each step of your matters.'}</p></div>
         {isLawyer && <button className="btn btn-primary" onClick={() => setCreating(true)}><Plus />New case</button>}
       </div>
-      {isLawyer && <div className="mb-16"><Tabs value={board ? 'board' : 'list'} onChange={v => setParams(v === 'board' ? { view: 'board' } : {})}
-        tabs={[{ value: 'list', label: 'All matters' }, { value: 'board', label: 'Stage board' }]} /></div>}
-      {board ? <Suspense fallback={<PageLoader />}><CaseBoard catalog={catalog} /></Suspense> : <>
+      {isLawyer && <div className="mb-16"><Tabs value={docket ? 'docket' : board ? 'board' : 'list'} onChange={v => setParams(v === 'list' ? {} : { view: v })}
+        tabs={[{ value: 'list', label: 'All matters' }, { value: 'board', label: 'Stage board' }, { value: 'docket', label: 'Court docket' }]} /></div>}
+      {board || docket ? <Suspense fallback={<PageLoader />}>{docket ? <Docket /> : <CaseBoard catalog={catalog} />}</Suspense> : <>
       <div className="row wrap gap-12 mb-16">
         <Segmented value={status} onChange={setStatus} options={[{ value: 'active', label: 'Active' }, { value: 'closed', label: 'Closed' }, { value: 'all', label: 'All' }]} />
         {isLawyer && (

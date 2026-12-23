@@ -5,6 +5,7 @@ import {
   Plus, RefreshCw, Search, Sparkles, Trash2,
 } from 'lucide-react'
 import { AskInput, AskThread, useAsk } from '../../components/AIChatBar'
+import { MatterLinks } from '../../components/PracticeTools'
 import { DocumentList, UploadZone } from '../../components/Documents'
 import Hearings, { HearingModal } from '../../components/Hearings'
 import CourtRecords from '../../components/CourtRecords'
@@ -282,6 +283,7 @@ export default function CaseDetail() {
         <div className="stat"><span className="lbl">{isLawyer ? 'Open tasks' : 'Things for you to do'}</span><b style={{ fontSize: 17 }}>{openTasks}</b><span className="small muted">{c.documents.length} document{c.documents.length === 1 ? '' : 's'}</span></div>
       </div>
 
+      {isLawyer && <MatterLinks id={c.id} />}
       <Tabs value={tab} onChange={setTab} tabs={[
         { value: 'overview', label: 'Overview' }, { value: 'hearings', label: 'Hearings', count: c.hearings.length },
         { value: 'tasks', label: isLawyer ? 'Tasks' : 'To do', count: openTasks }, { value: 'documents', label: 'Documents', count: c.documents.length },

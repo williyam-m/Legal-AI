@@ -16,6 +16,7 @@ class Case(UUIDPk, CreatedAt, Base):
     __tablename__ = "cases"
     __table_args__ = (
         Index("ix_cases_tenant_status", "tenant_id", "status"),
+        Index("ix_cases_watch", "feed_checked", postgresql_where=text("watch_cnr IS NOT NULL")),
         Index("ix_cases_client", "client_id"),
     )
 
@@ -26,6 +27,9 @@ class Case(UUIDPk, CreatedAt, Base):
 
     title: Mapped[str] = mapped_column(String(200))
     case_number: Mapped[str | None] = mapped_column(String(80))
+    watch_cnr: Mapped[str | None] = mapped_column(String(16))
+    feed_checked: Mapped[datetime | None]
+    feed_failed: Mapped[bool] = mapped_column(server_default="false")
     cnr_number: Mapped[str | None] = mapped_column(String(16))
     practice_area: Mapped[str] = mapped_column(String(48))
     case_type: Mapped[str] = mapped_column(String(48))

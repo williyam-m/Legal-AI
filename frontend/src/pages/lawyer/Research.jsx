@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { BookOpenCheck, Copy, ExternalLink, FileText, Gavel, Library, RotateCcw, Scale, Search, Send } from 'lucide-react'
 import { Empty, Field, Markdown, useToast } from '../../components/ui'
+import { TemplateShelf } from '../../components/PracticeTools'
 import { useMatters } from '../../components/Workspace'
 import { api, readNdjson } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
@@ -157,6 +158,9 @@ export default function ResearchPage() {
               <div ref={end} />
             </div>
           )}
+          <div className="card card-pad">
+            <TemplateShelf kind="prompt" title="Practice prompts" value={{ prompt: question }} disabled={question.trim().length < 2} onChoose={t => setQuestion(t.prompt)} />
+          </div>
           <form className="card card-pad col gap-8" style={{ position: 'sticky', bottom: 16 }} onSubmit={(e) => { e.preventDefault(); ask() }}>
             <textarea className="textarea" rows={2} maxLength={2000} value={question} onChange={(e) => setQuestion(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask() } }}

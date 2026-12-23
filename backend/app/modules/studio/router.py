@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 import uuid
+from datetime import datetime
 from typing import Any, Literal
 from urllib.parse import quote
 
@@ -22,7 +23,7 @@ from app.modules.india.catalog import LANGUAGES
 from app.modules.studio import authorities, consistency, drafting, evidence, library, proof, research, review, signatures
 from app.modules.studio import service as studio
 from app.modules.studio import templates as tpl
-from app.modules.studio import textops
+from app.modules.studio import table_export, textops
 from app.modules.studio.models import Draft, DraftTemplate, Playbook
 
 router = APIRouter(tags=["legal work"])
@@ -439,27 +440,14 @@ async def check_citations(source: Source, principal: LawyerUser, db: DB, downloa
         raise bad_request("Select a source.")
     src = await studio.load_source(db, principal, source.model_dump(mode="json"))
     rows = await authorities.check(db, principal, src["text"])
-    limit = len(src["text"]) >= studio.MAX_SOURCE_CHARS
-    notice = ("Only the first 120,000 characters were scanned. " if limit else "") + (
-        "Compared recognized citations with this practice’s editions only. "
-        "Confirm identity, legal effect and reasoning in the original sources. "
-        "Exact wording ignores whitespace. Unmatched references may be absent from the library.")
+    report = authorities.citation_report(src, rows)
     if not download:
-        return {"name": src["name"], "references": rows, "notice": notice}
-    sections = [(src["name"], [notice, f"{len(rows)} references recognized"])]
-    for row in rows:
-        paragraphs = [row["context"]]
-        if match := row.get("match"):
-            paragraphs.extend([f"{match['title']} · {match['status']} · {match['as_of']}", match["source_url"],
-                               row["quote_result"], row["excerpt"]])
-        else:
-            paragraphs.append("Unresolved in this library")
-        sections.append((f"Line {row['line']} · {row['citation']}", paragraphs))
-    return _file(textops.build_report_docx("Citation review", sections), "citation-review.docx", DOCX)
+        return report
+    return _file(authorities.export_report(report), "citation-review.docx", DOCX)
 
 
 class AnalysisCreate(BaseModel):
-    kind: Literal["review", "table", "compare", "translate", "chronology"]
+    kind: Literal["review", "table", "compare", "translate", "chronology", "citations"]
     title: str | None = Field(default=None, max_length=240)
     case_id: uuid.UUID | None = None
     sources: list[Source] = Field(default_factory=list, max_length=review.MAX_TABLE_DOCS)
@@ -566,10 +554,36 @@ async def translation_to_draft(analysis_id: uuid.UUID, body: TranslationToDraft,
     return await drafting.detail(db, principal, draft)
 
 
+class WorkbookRequest(BaseModel):
+    rows: list[int] = Field(min_length=1, max_length=review.MAX_TABLE_DOCS)
+    completed_at: datetime
+
+
+@router.post("/analyses/{analysis_id}/workbook")
+async def export_workbook(analysis_id: uuid.UUID, body: WorkbookRequest, principal: LawyerUser, db: DB) -> Response:
+    a = await studio.get_analysis_for(db, principal, analysis_id)
+    if a.kind != "table" or a.status != "ready" or a.completed_at != body.completed_at:
+        raise bad_request("Refresh the completed table before exporting.")
+    data = await asyncio.to_thread(table_export.workbook, a.result, body.rows)
+    return _file(data, "table-review.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
 @router.get("/analyses/{analysis_id}/export")
-async def export_analysis(analysis_id: uuid.UUID, principal: LawyerUser, db: DB) -> Response:
+async def export_analysis(analysis_id: uuid.UUID, principal: LawyerUser, db: DB,
+                          evidence: bool = False, tracked: bool = False) -> Response:
     a = await studio.get_analysis_for(db, principal, analysis_id)
     if a.status != "ready":
         raise bad_request("This isn't ready yet.")
-    data, filename, mime = review.export(a)
+    if tracked:
+        if a.kind != "compare" or len(a.inputs or []) != 2:
+            raise bad_request("Choose a version comparison.")
+        original, revised = (source["text"] for source in a.inputs)
+        if max(len(original), len(revised)) >= studio.MAX_SOURCE_CHARS:
+            raise bad_request("A source may be truncated. Compare shorter sections for tracked changes.")
+        try:
+            data = await asyncio.to_thread(textops.tracked_docx, original, revised)
+        except ValueError:
+            raise bad_request("Check both sources for unsupported control characters.") from None
+        return _file(data, "tracked-comparison.docx", DOCX)
+    data, filename, mime = review.export(a, evidence=evidence)
     return _file(data, filename, mime)

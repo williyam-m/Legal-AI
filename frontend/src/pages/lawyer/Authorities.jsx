@@ -78,7 +78,15 @@ function Reader({ id, onClose, onDelete, owner, open }) {
   const [q, setQ] = useState('')
   const toast = useToast()
   const paragraphs = useMemo(() => (data?.body || '').split(/\n+/).filter(s => s.trim()), [data])
-  const results = paragraphs.map((s, i) => ({ s, i })).filter(({ s }) => s.toLowerCase().includes(q.toLowerCase()))
+  const [section, setSection] = useState('')
+  const headings = useMemo(() => {
+    if (data?.kind !== 'statute') return []
+    return paragraphs.flatMap((s, i) => /^\s*(?:(?:section|article)\s+\d+[a-z]*\b|\d+[a-z]*[.)]\s+|chapter\s+[ivx\d]+\b)/i.test(s)
+      ? [{ i, title: s.slice(0, 110) }] : [])
+  }, [data, paragraphs])
+  const start = section === '' ? 0 : Number(section)
+  const end = section === '' ? paragraphs.length : headings.find(h => h.i > start)?.i ?? paragraphs.length
+  const results = paragraphs.map((s, i) => ({ s, i })).slice(start, end).filter(({ s }) => s.toLowerCase().includes(q.toLowerCase()))
   return <Modal wide title={data?.citation || 'Published text'} onClose={onClose}>
     {error ? <ErrorState error={error} onRetry={reload} /> : !data ? <PageLoader /> : <>
       <h3>{data.title}</h3>
@@ -86,6 +94,11 @@ function Reader({ id, onClose, onDelete, owner, open }) {
       <div className="row wrap between"><a className="btn btn-sm" href={data.source_url} target="_blank" rel="noreferrer">Original publication <ExternalLink /></a>
         {owner && <button className="btn btn-ghost btn-sm" onClick={() => setRemove(true)}>Remove source</button>}</div>
       <References id={id} open={open} />
+      {!!headings.length && <Field label="Jump to provision" hint="Headings detected in this edition. Check boundaries in the original.">
+        <select className="select" value={section} onChange={e => { setSection(e.target.value); setQ('') }}>
+          <option value="">Entire edition</option>{headings.map(h => <option value={h.i} key={h.i}>{h.title}</option>)}
+        </select>
+      </Field>}
       <Field label="Find a provision or phrase"><input className="input" type="search" value={q} onChange={e => setQ(e.target.value)} /></Field>
       <p className="small muted">{results.length} matching paragraphs · Numbered by line in this edition</p>
       <div className="record-reading">{results.map(({ s, i }) => <p key={i}><small>{i + 1}</small>{s}</p>)}</div>
@@ -149,11 +162,28 @@ function CitationCheck({ open }) {
         {report && <button className="btn" disabled={busy} onClick={() => run(true)}><Download />Recheck & export Word</button>}
       </div>
     </div>
-    {report && <>
-      <div className="notice col gap-4"><b>{report.references.length} recognized · {report.references.filter(r => !r.match).length} unresolved</b>{report.notice}</div>
-      {report.references.map((r, i) => <article className="card card-pad col gap-12" key={JSON.stringify([i, r.context, r.match?.id])}>
+    {report && <CitationResult report={report} open={open} />}
+    <Link className="link small" to="/lawyer/review?tool=citations">Run a background check and save the report in Review</Link>
+  </div>
+}
+
+export function CitationResult({ report, open }) {
+  const [filter, setFilter] = useState('')
+  const [priority, setPriority] = useState(false)
+  const rank = ['Check authority status', 'Check wording', 'Unresolved', 'Review context', 'Quote matched']
+  const rows = report.references.filter(r => !filter || r.attention === filter)
+  if (priority) rows.sort((a,b) => rank.indexOf(a.attention) - rank.indexOf(b.attention))
+  return <div className="col gap-16">
+      <div className="notice col gap-4"><b>{report.summary.references} recognized · {report.summary.unresolved} unresolved</b>{report.notice}</div>
+      <div className="row between wrap">
+        <select className="select" style={{ maxWidth: 300 }} aria-label="Filter references" value={filter} onChange={e => setFilter(e.target.value)}>
+          <option value="">All references</option>{rank.map(k => <option key={k} value={k}>{k} · {report.references.filter(r => r.attention === k).length}</option>)}
+        </select>
+        <label className="check small"><input type="checkbox" checked={priority} onChange={e => setPriority(e.target.checked)} />Show status and wording issues first</label>
+      </div>
+      {rows.map((r, i) => <article className="card card-pad col gap-12" key={JSON.stringify([i, r.context, r.match?.id])}>
         <div className="row wrap between"><h3>{r.citation}</h3><span className="badge">{r.quote_result || 'Unresolved'}</span></div>
-        <p className="tiny muted">Submission · Line {r.line}</p><p>{r.context}</p>
+        <p className="tiny muted">Submission · Line {r.line} · {r.attention}</p><p>{r.context}</p>
         {r.match && <>
           <div className="tiny muted">Library extract · {r.match.status} · {r.match.as_of}</div>
           <p className="record-excerpt">{r.excerpt}</p>
@@ -161,7 +191,6 @@ function CitationCheck({ open }) {
           <button className="btn btn-sm" onClick={() => open(r.match.id)}>Read {r.match.title}</button>
         </>}
       </article>)}
-    </>}
   </div>
 }
 

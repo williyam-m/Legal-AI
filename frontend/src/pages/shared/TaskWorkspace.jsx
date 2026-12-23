@@ -107,6 +107,7 @@ export default function TaskWorkspace() {
           <p>{isLawyer ? 'Practice work and client requests across your cases.' : 'See what your lawyers need and share documents here.'}</p>
         </div>
         <div className="row">
+          {isLawyer && <Link className="btn" to="/lawyer/workflows">Workflows</Link>}
           <button className="btn btn-icon" aria-label="Refresh list" title="Refresh list" onClick={() => reload()}><RefreshCw /></button>
           {isLawyer && <button className="btn btn-primary" disabled={!prep && !!hearingId && !matter}
             onClick={() => setAdding(prep ? {} : matter || {})}><Plus />Add task</button>}

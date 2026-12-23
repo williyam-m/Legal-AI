@@ -52,6 +52,7 @@ jobs:
           npm run tasks
           npm run practice
           npm run hearings
+          npm run operations
       - name: Verify encrypted records, uploads and hearing links in the test workspace
         run: docker compose exec -T api python -m scripts.verify_restore
       - name: Remove the disposable stack

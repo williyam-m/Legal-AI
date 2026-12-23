@@ -472,3 +472,50 @@ def build_report_docx(title: str, sections: list[tuple[str, list[str]]]) -> byte
     out = io.BytesIO()
     doc.save(out)
     return out.getvalue()
+
+
+def tracked_docx(original: str, revised: str) -> bytes:
+    """Track edits in reading order so accepting or rejecting restores the corresponding text.
+
+    Unlike the visual report, do not reorder similar clauses or append summaries.
+    Common newlines become paragraphs. Changed newlines are tracked inline breaks.
+    """
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    doc = _new_document()
+    para = doc.add_paragraph()
+    serial = 0
+
+    def emit(op, value):
+        nonlocal serial, para
+        if not value:
+            return
+        if op == "eq":
+            for i, line in enumerate(value.split("\n")):
+                if i:
+                    para = doc.add_paragraph()
+                if line:
+                    para.add_run(line)
+            return
+        serial += 1
+        wrapper = OxmlElement("w:" + op)
+        wrapper.set(qn("w:id"), str(serial))
+        wrapper.set(qn("w:author"), "Legal AI comparison")
+        run = para.add_run(value)._r
+        if op == "del":
+            for part in run.findall(qn("w:t")):
+                part.tag = qn("w:delText")
+        wrapper.append(run)
+        para._p.append(wrapper)
+
+    left, right = [_tokens(s.replace("\r\n", "\n").replace("\r", "\n")) for s in (original, revised)]
+    for op, i, j, k, n in difflib.SequenceMatcher(None, left, right).get_opcodes():
+        if op == "equal":
+            emit("eq", "".join(left[i:j]))
+        else:
+            emit("del", "".join(left[i:j]))
+            emit("ins", "".join(right[k:n]))
+    output = io.BytesIO()
+    doc.save(output)
+    return output.getvalue()

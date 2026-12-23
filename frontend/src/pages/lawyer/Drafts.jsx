@@ -307,6 +307,7 @@ export function DraftEditor() {
               <>
                 <button className="btn" onClick={() => setEditing(true)}><SquarePen />Edit</button>
                 <button className="btn" onClick={() => downloadFile(`/drafts/${d.id}/export`, `${d.title}.docx`).catch((e) => toast(e.message, { error: true }))}><Download />Word</button>
+                {d.case_id && <Link className="btn" to={`/lawyer/contracts?case=${d.case_id}&draft=${d.id}`}>Register contract</Link>}
                 <Link className="btn" to={`/lawyer/review?tool=review&draft=${d.id}`}><ShieldCheck />Review</Link>
                 {d.client_id && d.status !== 'final' && <button className="btn" onClick={() => setModal('share')}><Send />{d.status === 'client_review' ? 'Re-share' : 'Share with client'}</button>}
                 {d.status !== 'final' && <button className="btn btn-primary" onClick={() => setModal('finalize')}><CircleCheck />Finalise</button>}

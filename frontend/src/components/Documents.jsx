@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { Download, Eye, EyeOff, FileText, RefreshCw, ScanText, Trash2, Upload } from 'lucide-react'
+import { FileNotes, FileToolbar, filterFiles } from './FileTools'
 import { api } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { fileSize, fmtDate, inr, timeAgo } from '../lib/format'
@@ -20,24 +21,36 @@ const showValue = (k, v) => {
 
 export function UploadZone({ target, onUploaded, compact = false }) {
   const toast = useToast()
+  const { isLawyer } = useAuth()
+  const [privateFiles, setPrivateFiles] = useState(false)
+  const [failures, setFailures] = useState([])
   const input = useRef(null)
   const [drag, setDrag] = useState(false)
   const [busy, setBusy] = useState(false)
   const send = async (files) => {
-    if (!files?.length) return
+    if (busy || !files?.length) return
     setBusy(true)
-    try {
-      for (const file of files) {
+    const failed = []
+    for (const file of files) {
+      try {
         const form = new FormData()
         form.append('file', file)
         for (const [k, v] of Object.entries(target || {})) if (v) form.append(k, v)
+        if (isLawyer && privateFiles) form.set('visibility', 'internal')
         await api('/documents', { method: 'POST', form })
-      }
-      toast(files.length > 1 ? `${files.length} documents uploaded` : 'Document uploaded - reading it now')
+      } catch (e) { failed.push({ name: file.name, error: e.message }) }
+    }
+    setFailures(failed)
+    setBusy(false)
+    if (files.length > failed.length) {
+      toast(`${files.length - failed.length} of ${files.length} files uploaded`)
       onUploaded?.()
-    } catch (e) { toast(e.message, { error: true }) } finally { setBusy(false) }
+    }
   }
-  return (
+  return <div className="col gap-8">
+    {isLawyer && <label className="check row small"><input type="checkbox" disabled={busy} checked={privateFiles}
+      onChange={e => setPrivateFiles(e.target.checked)} />Keep new uploads private to the practice {privateFiles ? '' : '· Currently shared with client'}</label>}
+    {failures.map((f, i) => <p className="notice small" key={i}>{f.name} · {f.error}</p>)}
     <div className={`dropzone ${drag ? 'drag' : ''}`} style={compact ? { padding: 16 } : undefined} role="button" tabIndex={0}
       onClick={() => input.current?.click()} onKeyDown={(e) => { if (e.key === 'Enter') input.current?.click() }}
       onDragOver={(e) => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)}
@@ -47,7 +60,7 @@ export function UploadZone({ target, onUploaded, compact = false }) {
       <div className="small">PDF, photos (JPG, PNG) or Word · up to 20 MB · scans are read automatically</div>
       <input ref={input} type="file" hidden multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.tif,.tiff,.docx,.txt" onChange={(e) => { send([...e.target.files]); e.target.value = '' }} />
     </div>
-  )
+  </div>
 }
 
 function DocDetail({ doc, onClose, onChanged }) {
@@ -55,7 +68,9 @@ function DocDetail({ doc, onClose, onChanged }) {
   const toast = useToast()
   const [full, setFull] = useState(null)
   const [confirm, setConfirm] = useState(false)
-  useEffect(() => { api(`/documents/${doc.id}`).then(setFull).catch(() => {}) }, [doc.id])
+  useEffect(() => {
+    api(`/documents/${doc.id}`, { query: { full_text: isLawyer } }).then(setFull).catch(() => {})
+  }, [doc.id, isLawyer])
   const d = full || doc
   const fields = Object.entries(d.fields || {}).filter(([, v]) => (Array.isArray(v) ? v.length : v))
   const toggleVisibility = async () => {
@@ -86,7 +101,10 @@ function DocDetail({ doc, onClose, onChanged }) {
           <dl className="kv">{fields.map(([k, v]) => <Fragment key={k}><dt>{FIELD_LABELS[k] || k.replace(/_/g, ' ')}</dt><dd>{showValue(k, v)}</dd></Fragment>)}</dl>
         </div>
       )}
-      {full?.text_preview && <details><summary className="small muted" style={{ cursor: 'pointer' }}>Show extracted text</summary><pre className="mono prewrap mt-8" style={{ maxHeight: 280, overflow: 'auto', background: 'var(--bg-soft)', padding: 12, borderRadius: 10 }}>{full.text_preview}</pre></details>}
+      {isLawyer && (full?.text_preview || full?.notes?.length > 0) && <FileNotes file={full} onChanged={async () => {
+        setFull(await api(`/documents/${doc.id}`, { query: { full_text: true } }))
+        onChanged?.()
+      }} />}
       <p className="tiny muted">Uploaded {d.uploader_name ? `by ${d.uploader_name} ` : ''}on {fmtDate(d.created_at)}{d.case_title ? ` · ${d.case_title}` : ''}</p>
       {confirm && <Confirm title="Delete document?" danger confirmLabel="Delete" message="This removes the file for everyone who can see it." onClose={() => setConfirm(false)}
         onConfirm={async () => { await api(`/documents/${d.id}`, { method: 'DELETE' }); toast('Deleted'); onChanged(); onClose() }} />}
@@ -96,16 +114,31 @@ function DocDetail({ doc, onClose, onChanged }) {
 
 export function DocumentList({ docs, onChanged, showCase = true }) {
   const [open, setOpen] = useState(null)
+  const { isLawyer } = useAuth()
+  const [filters, setFilters] = useState({ q: '', order: 'new', label: '', picking: false })
+  const [selected, setSelected] = useState([])
   useEvent('document.updated', () => onChanged?.())
   if (!docs?.length) return <Empty icon={FileText} title="No documents yet">Uploaded documents are read automatically - dates, case numbers and amounts are picked out for you.</Empty>
+  const visible = isLawyer ? filterFiles(docs, filters) : docs
   return (
     <>
+      {isLawyer && <FileToolbar docs={docs} filters={filters} setFilters={next => { setFilters(next); setSelected([]) }}
+        selected={visible.filter(d => selected.includes(d.id))}
+        setSelected={setSelected} onChanged={onChanged} />}
       <div className="list">
-        {docs.map((d) => (
-          <div key={d.id} className="list-item clickable" onClick={() => setOpen(d)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') setOpen(d) }}>
+        {visible.map((d) => (
+          <div key={d.id} className="row gap-4">
+            {isLawyer && filters.picking && <input style={{ marginLeft: 16 }} type="checkbox" aria-label={'Select ' + d.name}
+              checked={selected.includes(d.id)} disabled={selected.length >= 50 && !selected.includes(d.id)}
+              onChange={e => setSelected(e.target.checked ? [...selected, d.id] : selected.filter(id => id !== d.id))} />}
+          <div className="list-item clickable grow" onClick={() => setOpen(d)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') setOpen(d) }}>
             <span className="doc-icon">{EXT(d.original_name)}</span>
             <div className="grow">
               <div className="row gap-4"><b className="ellipsis">{d.name}</b>{d.visibility === 'internal' && <EyeOff size={13} className="muted" />}</div>
+              {isLawyer && <div className="chips">
+                {d.labels?.map(l => <span className="badge" key={l}>{l}</span>)}
+                {!!d.note_count && <span className="tiny muted">{d.note_count} notes</span>}
+              </div>}
               <div className="small muted ellipsis">
                 {d.status === 'ready' ? (d.doc_type_label || 'Document') : d.status === 'failed' ? "Couldn't read" : 'Reading…'}
                 {showCase && d.case_title ? ` · ${d.case_title}` : ''} · {d.uploader_name || 'Uploaded'} · {timeAgo(d.created_at)}
@@ -113,7 +146,9 @@ export function DocumentList({ docs, onChanged, showCase = true }) {
             </div>
             {(d.status === 'processing' || d.status === 'uploaded') && <span className="spinner" />}
           </div>
+          </div>
         ))}
+        {isLawyer && !visible.length && <p className="small muted card-pad">No files match these filters.</p>}
       </div>
       {open && <DocDetail doc={open} onClose={() => setOpen(null)} onChanged={onChanged} />}
     </>

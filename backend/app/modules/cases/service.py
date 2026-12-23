@@ -411,6 +411,9 @@ async def update_case(db: AsyncSession, principal: Any, case: Case, data: CaseUp
     stage_note = (changes.pop("stage_note", None) or "").strip()
     new_stage = changes.pop("stage", None)
     new_status = changes.pop("status", None)
+    if ("cnr_number" in changes and changes["cnr_number"] != case.cnr_number) or new_status == "closed":
+        case.watch_cnr = case.feed_checked = None
+        case.feed_failed = False
     if "acts_sections" in changes and changes["acts_sections"] is None:
         changes["acts_sections"] = []
     for field, value in changes.items():
@@ -697,7 +700,7 @@ async def list_hearings(
 
 
 # ---------------------------------------------------------------- tasks
-async def _validate_owner(db, tenant_id, assignee, owner_id):
+async def validate_owner(db, tenant_id, assignee, owner_id):
     if owner_id is None:
         return
     if assignee != "lawyer":
@@ -731,7 +734,7 @@ async def add_task(
 
         await require_client_of_tenant(db, principal.tenant_id, client_id)
     tenant_id = case.tenant_id if case is not None else principal.tenant_id
-    await _validate_owner(db, tenant_id, data.assignee, data.owner_id)
+    await validate_owner(db, tenant_id, data.assignee, data.owner_id)
     if data.expected_type:
         from app.modules.documents.analysis import DOC_TYPES
         if data.kind != "document" or data.assignee != "client" or data.expected_type not in DOC_TYPES:
@@ -831,7 +834,7 @@ async def update_task(db: AsyncSession, principal: Any, task_id: uuid.UUID, data
         raise bad_request("Choose the hearing for this revision.")
     previous_owner = task.owner_id
     if "owner_id" in changes:
-        await _validate_owner(db, task.tenant_id, task.assignee, data.owner_id)
+        await validate_owner(db, task.tenant_id, task.assignee, data.owner_id)
     new_status = changes.pop("status", None)
     if task.expected_type and new_status and new_status != task.status:
         if principal.is_client:

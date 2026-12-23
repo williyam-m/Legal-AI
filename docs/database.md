@@ -1,5 +1,7 @@
 # Database schema
 
+[Practice operations](practice-operations.md#api-and-storage) covers the contract, dispatch, workflow and template tables, document metadata and court watch fields in migration `0014`.
+
 PostgreSQL 16 with the `vector` extension. All primary keys are UUIDs; timestamps are `timestamptz` (UTC). Migrations live in `backend/alembic/versions` and run automatically at API start-up. Constraint names follow a fixed naming convention (`ix_`, `uq_`, `fk_`, `pk_`).
 
 ## Entity overview

@@ -15,10 +15,11 @@ from app.core.deps import DB, CurrentUser, LawyerUser
 from app.core.errors import not_found
 from app.core.jobs import enqueue_after_commit
 from app.core.ratelimit import rate_limit
-from app.modules.documents import service
+from app.modules.documents import organize, service
 from app.modules.documents.models import Document
 
 router = APIRouter(tags=["documents"])
+router.include_router(organize.router)
 
 
 class DocumentUpdate(BaseModel):
@@ -58,11 +59,13 @@ async def upload(
 
 
 @router.get("/documents/{document_id}")
-async def get_document(document_id: uuid.UUID, principal: CurrentUser, db: DB) -> dict:
+async def get_document(document_id: uuid.UUID, principal: CurrentUser, db: DB, full_text: bool = False) -> dict:
     doc = await service.get_document_for(db, principal, document_id)
     data = service.serialize(doc, for_lawyer=principal.is_lawyer)
     if principal.is_lawyer:
-        data["text_preview"] = (doc.text_content or "")[:6000]
+        text = doc.text_content or ""
+        data["text_preview"] = text if full_text else text[:6000]
+        data["notes"] = (doc.workspace or {}).get("notes", [])
     return data
 
 

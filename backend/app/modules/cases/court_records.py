@@ -3,7 +3,7 @@ import asyncio
 import hashlib
 import json
 import uuid
-from datetime import date
+from datetime import date, timedelta
 from typing import Literal
 
 import httpx
@@ -13,9 +13,9 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.core.config import settings
-from app.core.database import commit
+from app.core.database import commit, session_scope
 from app.core.deps import DB, LawyerUser
-from app.core.errors import bad_request, not_found
+from app.core.errors import AppError, bad_request, not_found
 from app.core.ratelimit import hit
 from app.core.realtime import publish_after_commit
 from app.core.timeutil import now_utc, to_ist
@@ -87,6 +87,12 @@ async def _locked_case(db, principal, case_id):
 
 async def ingest(db, principal, case_id, batch, origin):
     case = await _locked_case(db, principal, case_id)
+    result = await store_entries(db, case, principal.id, batch, origin)
+    await commit(db)
+    return result
+
+
+async def store_entries(db, case, actor_id, batch, origin):
     if not case.cnr_number or batch.cnr != case.cnr_number:
         raise bad_request("The CNR does not match this case. Check the record before importing.")
     rows = []
@@ -102,8 +108,7 @@ async def ingest(db, principal, case_id, batch, origin):
         await notify(db, case.lead_lawyer_id, kind="court.updated", title=f"Review court records · {case.title}",
                      body=f"{len(new)} new entries", link=f"/lawyer/cases/{case.id}?tab=hearings",
                      tenant_id=case.tenant_id)
-        publish_after_commit(db, {principal.id, case.lead_lawyer_id}, "court.updated", {"case_id": str(case.id)})
-    await commit(db)
+        publish_after_commit(db, {actor_id, case.lead_lawyer_id}, "court.updated", {"case_id": str(case.id)})
     return {"added": len(new), "duplicates": len(rows)-len(new)}
 
 
@@ -126,12 +131,14 @@ async def sync(case_id: uuid.UUID, principal: LawyerUser, db: DB):
 
 @router.get("")
 async def records(case_id: uuid.UUID, principal: LawyerUser, db: DB, offset: int = Query(0, ge=0, le=1000000)):
-    await service.get_case_for(db, principal, case_id)
+    case = await service.get_case_for(db, principal, case_id)
     rows = (await db.scalars(select(CourtRecord).where(CourtRecord.case_id == case_id)
                              .order_by(CourtRecord.decision.is_not(None), CourtRecord.created_at.desc(), CourtRecord.id)
                              .limit(21).offset(offset))).all()
     return {"items": [{**r.data, "id": r.id, "origin": r.origin, "decision": r.decision, "decided_at": r.decided_at}
-                      for r in rows[:20] if r.data], "more": len(rows) > 20, "configured": bool(settings.court_feed_url)}
+                      for r in rows[:20] if r.data], "more": len(rows) > 20, "configured": bool(settings.court_feed_url),
+            "watching": bool(case.watch_cnr and case.watch_cnr == case.cnr_number),
+            "checked": case.feed_checked, "failed": case.feed_failed}
 
 
 @router.post("/{record_id}/review")
@@ -162,3 +169,55 @@ async def decide(case_id: uuid.UUID, record_id: uuid.UUID, body: Decision, princ
     publish_after_commit(db, {principal.id, case.lead_lawyer_id}, "court.updated", {"case_id": str(case.id)})
     await commit(db)
     return {"decision": row.decision}
+
+
+class Watch(BaseModel):
+    cnr: str | None = Field(default=None, pattern=r"^[A-Z]{4}\d{12}$")
+
+
+@router.post("/watch")
+async def watch(case_id: uuid.UUID, body: Watch, principal: LawyerUser, db: DB):
+    case = await _locked_case(db, principal, case_id)
+    if body.cnr and (body.cnr != case.cnr_number or not settings.court_feed_url or case.status == "closed"):
+        raise bad_request("Check the current CNR, case status and court provider.")
+    if body.cnr != case.watch_cnr:
+        case.watch_cnr, case.feed_checked, case.feed_failed = body.cnr, None, False
+    await commit(db)
+    return {"watching": bool(case.watch_cnr)}
+
+
+async def check_feed(case_id, cnr, last_checked):
+    # Do not hold a connection during provider I/O. Recheck consent before storing a response.
+    try:
+        batch = await fetch_feed(cnr)
+    except AppError:
+        batch = None
+    async with session_scope() as db:
+        case = await db.scalar(select(Case).where(
+            Case.id == case_id, Case.status != "closed", Case.watch_cnr == cnr,
+            Case.cnr_number == cnr, Case.feed_checked == last_checked,
+        ).with_for_update())
+        if case is None:
+            return
+        failed = batch is None or batch.cnr != cnr
+        if not failed:
+            await store_entries(db, case, case.lead_lawyer_id, batch, "feed")
+        elif not case.feed_failed:
+            await notify(db, case.lead_lawyer_id, kind="court.failed", title="Court feed needs attention",
+                         body=case.title, link=f"/lawyer/cases/{case.id}?tab=hearings", tenant_id=case.tenant_id)
+        case.feed_checked, case.feed_failed = now_utc(), failed
+
+
+async def sweep():
+    if not settings.court_feed_url:
+        return
+    # One worker sweep per five minutes, oldest attempts first. A full batch fits the job timeout.
+    for _ in range(20):
+        async with session_scope() as db:
+            row = (await db.execute(select(Case.id, Case.watch_cnr, Case.feed_checked).where(
+                Case.watch_cnr.is_not(None), Case.watch_cnr == Case.cnr_number, Case.status != "closed",
+                (Case.feed_checked.is_(None)) | (Case.feed_checked < now_utc() - timedelta(hours=24))
+            ).order_by(Case.feed_checked.asc().nulls_first(), Case.id).limit(1))).first()
+        if not row:
+            break
+        await check_feed(*row)

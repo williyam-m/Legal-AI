@@ -62,6 +62,8 @@ def serialize(
         "doc_type": doc.doc_type,
         "doc_type_label": analysis.DOC_TYPES.get(doc.doc_type or "", None),
         "summary": doc.summary,
+        **({"labels": (doc.workspace or {}).get("labels", []),
+            "note_count": len((doc.workspace or {}).get("notes", []))} if for_lawyer else {}),
         "page_count": doc.page_count,
         "ocr_used": doc.ocr_used,
         "fields": fields,

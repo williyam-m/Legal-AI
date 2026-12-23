@@ -22,7 +22,7 @@ export default function CourtRecords({ matter, onChange }) {
     setBusy(true)
     try {
       const r = await api(path + '/' + action, { method: 'POST', body })
-      toast(r.decision ? 'Court record reviewed' : `${r.added} new entries · ${r.duplicates} duplicates skipped`)
+      toast(action === 'watch' ? (r.watching ? 'Daily checks enabled' : 'Daily checks stopped') : r.decision ? 'Court record reviewed' : `${r.added} new entries · ${r.duplicates} duplicates skipped`)
       setModal(null)
       setOffset(0)
       list.reload()
@@ -52,6 +52,15 @@ export default function CourtRecords({ matter, onChange }) {
     </div>
     <p className="small muted">{matter.cnr_number ? `CNR ${matter.cnr_number} · Verify changes before scheduling. Review is private to your practice.`
       : 'Enter a CNR in the case details to match incoming court records.'}</p>
+    {(list.data?.watching || (matter.cnr_number && matter.status !== 'closed' && list.data?.configured)) &&
+      <div className="row between wrap small">
+        <span>{list.data.watching ? !list.data.configured ? 'Court provider unavailable' : list.data.checked
+          ? (list.data.failed ? 'Check failed · ' : 'Last checked · ') + fmtDate(list.data.checked) : 'First check pending' : 'Daily checks are off'}</span>
+        <button className="btn btn-sm" disabled={busy} onClick={() => list.data.watching
+          ? send('watch', { cnr: null }) : setModal('watch')}>{list.data.watching ? 'Stop daily checks' : 'Enable daily checks'}</button>
+      </div>}
+    {modal === 'watch' && <Confirm title="Enable daily checks?" message={`Your configured provider will receive CNR ${matter.cnr_number} for daily checks. New records wait for your review. Closing the case or changing its CNR stops checks.`}
+      onClose={() => setModal(null)} onConfirm={() => send('watch', { cnr: matter.cnr_number })} confirmLabel="Enable checks" />}
     {list.error && <ErrorState error={list.error} onRetry={list.reload} />}
     {list.data?.items.map(r => <article key={r.id} className="col gap-8">
       <hr />

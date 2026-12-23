@@ -23,6 +23,9 @@ const loadClients = () => import('./pages/lawyer/Clients')
 const ClientDetail = namedPage(loadClients, 'ClientDetail')
 const ClientsList = namedPage(loadClients, 'ClientsList')
 const LawyerHome = lazy(() => import('./pages/lawyer/LawyerHome'))
+const Contracts = lazy(() => import('./pages/lawyer/Contracts'))
+const Dispatches = lazy(() => import('./pages/lawyer/Dispatches'))
+const Workflows = lazy(() => import('./pages/lawyer/Workflows'))
 const loadDrafts = () => import('./pages/lawyer/Drafts')
 const ClientDrafts = namedPage(loadDrafts, 'ClientDrafts')
 const ClientDraftView = namedPage(loadDrafts, 'ClientDraftView')
@@ -100,6 +103,9 @@ export default function App() {
         <Route path="messages" element={<Messages />} />
         <Route path="calls" element={<CallsPage />} />
         <Route path="documents" element={<DocumentsPage />} />
+        <Route path="contracts/:contractId?" element={<Contracts />} />
+        <Route path="dispatches" element={<Dispatches />} />
+        <Route path="workflows" element={<Workflows />} />
         <Route path="drafts" element={<DraftsPage />} />
         <Route path="drafts/new" element={<NewDraft />} />
         <Route path="drafts/:draftId" element={<DraftEditor />} />

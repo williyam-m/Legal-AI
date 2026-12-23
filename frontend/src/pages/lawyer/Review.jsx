@@ -3,10 +3,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
-  ArrowLeft, CalendarClock, Check, Download, GitCompareArrows, Languages, ListChecks, PenLine, Plus, Quote,
+  ArrowLeft, BookOpenCheck, CalendarClock, Check, Download, GitCompareArrows, Languages, ListChecks, PenLine, Plus, Quote,
   RotateCcw, ShieldCheck, SquarePen, Table2, Trash2, X,
 } from 'lucide-react'
 import { Confirm, Empty, ErrorState, Field, Modal, PageLoader, Segmented, Tabs, useToast } from '../../components/ui'
+import { CitationResult } from './Authorities'
+import { TemplateShelf } from '../../components/PracticeTools'
 import { MatterPicker, Redline, RiskBadge, SourcePicker, StatusPill, useMatters, useSourceOptions } from '../../components/Workspace'
 import { api, downloadFile } from '../../lib/api'
 import { fmtDate, timeAgo } from '../../lib/format'
@@ -19,6 +21,7 @@ const TOOLS = [
   { key: 'table', label: 'Table review', icon: Table2, text: 'Pull the same details out of many documents into one table.' },
   { key: 'compare', label: 'Compare versions', icon: GitCompareArrows, text: 'See every change between two versions, with a redline.' },
   { key: 'translate', label: 'Translate', icon: Languages, text: 'Translate a document paragraph by paragraph, side by side.' },
+  { key: 'citations', label: 'Citation check', icon: BookOpenCheck, text: 'Match quotations and references to the practice library. Save a report for the team.' },
   { key: 'chronology', label: 'Chronology', icon: CalendarClock, text: "Build a dated list of events from a case's documents and hearings." },
 ]
 const TOOL_BY_KEY = Object.fromEntries(TOOLS.map((t) => [t.key, t]))
@@ -103,10 +106,13 @@ function Consistency() {
 
 function RecentAnalyses({ onNew }) {
   const [kind, setKind] = useState('')
+  const [search, setSearch] = useState('')
   const { data, error, loading, reload } = useApi('/analyses', { query: { kind: kind || undefined } })
   useEvent('analysis.updated', () => reload())
+  const results = data?.filter(a => [a.title, a.case_title].join(' ').toLowerCase().includes(search.trim().toLowerCase()))
   return (
     <div className="col gap-16">
+      <input className="input" type="search" aria-label="Search recent reviews" placeholder="Search recent reviews by title or case" value={search} onChange={e => setSearch(e.target.value)} />
       <div className="chips">
         <button className={`chip ${kind === '' ? 'on' : ''}`} onClick={() => setKind('')}>All</button>
         {TOOLS.map((t) => <button key={t.key} className={`chip ${kind === t.key ? 'on' : ''}`} onClick={() => setKind(t.key)}>{t.label}</button>)}
@@ -117,7 +123,8 @@ function RecentAnalyses({ onNew }) {
         </Empty></div>
       ) : (
         <div className="card list">
-          {data.map((a) => {
+          {!results.length && <p className="card-pad muted">No matching reviews.</p>}
+          {results.map((a) => {
             const Icon = TOOL_BY_KEY[a.kind]?.icon || ShieldCheck
             return (
               <Link key={a.id} to={`/lawyer/review/${a.id}`} className="list-item clickable">
@@ -137,6 +144,7 @@ function RecentAnalyses({ onNew }) {
 function SummaryChips({ a }) {
   const s = a.summary || {}
   if (a.kind === 'review') return <span className="tiny muted nowrap">{s.high || 0} high · {s.medium || 0} medium</span>
+  if (a.kind === 'citations') return <span className="tiny muted">{s.references} references · {s.unresolved} unresolved</span>
   if (a.kind === 'table') return <span className="tiny muted nowrap">{s.documents} docs · {s.filled}/{s.cells} filled</span>
   if (a.kind === 'compare') return <span className="tiny muted nowrap">{s.substantive || 0} substantive changes</span>
   if (a.kind === 'translate') return <span className="tiny muted nowrap">{s.paragraphs} paragraphs</span>
@@ -163,12 +171,21 @@ function NewAnalysis() {
   const [title, setTitle] = useState('')
   const [busy, setBusy] = useState(false)
 
-  // Opened from a draft ("Review" / "Translate"): preselect it.
+  // Ignore a late deep-link response once the user changes matter or picks a source.
   useEffect(() => {
     const draftId = params.get('draft')
-    if (!draftId) return
-    api(`/drafts/${draftId}`).then((d) => setSources([{ type: 'draft', id: d.id, name: `${d.title} (v${d.version})` }])).catch(() => {})
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+    const fileId = params.get('document')
+    if ((!draftId && !fileId) || matter.case_id !== params.get('case')) return
+    let live = true
+    const type = fileId ? 'document' : 'draft'
+    api(`/${type}s/${fileId || draftId}`).then(d => {
+      if (!live) return
+      if (matter.case_id && d.case_id !== matter.case_id) return toast('Choose a source from this case.', { error: true })
+      const name = fileId ? d.name : `${d.title} (v${d.version})`
+      setSources(prev => prev.length ? prev : [{ type, id: d.id, name }])
+    }).catch(e => { if (live) toast(e.message, { error: true }) })
+    return () => { live = false }
+  }, [matter.case_id, params, toast])
   useEffect(() => {
     if (!presets) return
     const p = presets.table_presets.find((x) => x.key === preset)
@@ -207,7 +224,7 @@ function NewAnalysis() {
         ))}
       </div>
       <div className="card card-pad col gap-12">
-        <MatterPicker value={matter} onChange={(v) => { setMatter({ case_id: v.case_id }); if (tool !== 'chronology') setSources((s) => s.filter((x) => x.type === 'text')) }}
+        <MatterPicker value={matter} onChange={(v) => { setMatter({ case_id: v.case_id }); setSources((s) => s.filter((x) => x.type === 'text')) }}
           matters={matters} allowClient={false} optional={tool !== 'chronology'} caseLabel={tool === 'chronology' ? 'Case' : 'Case (narrows the documents shown)'} />
         {tool === 'chronology' ? (
           <p className="small muted">Dates are read from every readable document in the case and combined with its filing date and hearings. Each event links to the sentence it was taken from.</p>
@@ -217,6 +234,7 @@ function NewAnalysis() {
         )}
       </div>
 
+      {tool === 'citations' && <p className="notice small">Use one citation and one double-quoted passage per line. Put custom references in double square brackets. Checks cover up to 100 recognized references in the first 120,000 characters. Reruns check the saved input against the latest practice library.</p>}
       {tool === 'review' && presets && (
         <div className="card card-pad col gap-12">
           <Field label="Playbook">
@@ -229,6 +247,7 @@ function NewAnalysis() {
       )}
       {tool === 'table' && presets && (
         <div className="card card-pad col gap-12">
+          <TemplateShelf kind="table" title="Practice tables" value={{ columns }} disabled={!columns.length} onChoose={t => setColumns(t.columns)} />
           <div className="row between wrap"><span className="label">Columns</span>
             <div className="chips">{presets.table_presets.map((p) => <button key={p.key} type="button" className={`chip ${preset === p.key ? 'on' : ''}`} onClick={() => setPreset(p.key)}>{p.label}</button>)}</div>
           </div>
@@ -267,6 +286,11 @@ export function AnalysisView() {
   const { data: a, error, loading, reload, setData } = useApi(`/analyses/${analysisId}`)
   const [confirm, setConfirm] = useState(false)
   useEvent('analysis.updated', (e) => { if (e.id === analysisId) reload() })
+  useEffect(() => {
+    if (a?.status !== 'processing') return
+    const timer = setTimeout(() => reload(), 5000)
+    return () => clearTimeout(timer)
+  }, [a, reload])
   if (loading) return <div className="page"><PageLoader /></div>
   if (error) return <div className="page"><ErrorState error={error} onRetry={reload} /></div>
   const Icon = TOOL_BY_KEY[a.kind]?.icon || ShieldCheck
@@ -288,6 +312,7 @@ export function AnalysisView() {
       {a.status === 'processing' && <div className="card card-pad row gap-12"><span className="spinner" /><div><b>Working on it…</b><div className="small muted">Larger documents take a minute or two. You can leave this page - you'll get a notification.</div></div></div>}
       {a.status === 'failed' && <div className="notice strong">{a.error || 'This could not be completed.'}</div>}
       {a.status === 'ready' && a.kind === 'review' && <ReviewResult a={a} setData={setData} />}
+      {a.status === 'ready' && a.kind === 'citations' && <CitationResult report={a.result} open={id => navigate('/lawyer/authorities?id=' + id)} />}
       {a.status === 'ready' && a.kind === 'table' && <TableResult a={a} />}
       {a.status === 'ready' && a.kind === 'compare' && <CompareResult a={a} />}
       {a.status === 'ready' && a.kind === 'translate' && <TranslateResult a={a} />}
@@ -394,21 +419,49 @@ function ReviewResult({ a, setData }) {
 function TableResult({ a }) {
   const r = a.result
   const [cell, setCell] = useState(null)
+  const [filter, setFilter] = useState('')
+  const [q, setQ] = useState('')
+  const [sort, setSort] = useState('')
+  const toast = useToast()
+  const rows = r.rows.filter(row => {
+    const cells = Object.values(row.cells)
+    return (!filter || cells.some(c => c.status === filter)) && [row.document, ...cells.map(c => c.value)].join(' ').toLowerCase().includes(q.trim().toLowerCase())
+  })
+  if (sort) rows.sort((a, b) => (a.cells[sort]?.value || '').localeCompare(b.cells[sort]?.value || '', 'en-IN', { numeric: true }))
+  const exportVisible = () => downloadFile('/analyses/' + a.id + '/workbook', 'table-review.xlsx', null, {
+    rows: rows.map(row => r.rows.indexOf(row)), completed_at: a.completed_at,
+  }).catch(e => toast(e.message, { error: true }))
   return (
     <div className="col gap-16">
-      <p className="small muted">{r.summary.filled} of {r.summary.cells} cells filled · {r.summary.verified} confirmed word-for-word in the documents (✓). Click a cell to see where it came from.</p>
+      <p className="small muted">{r.summary.filled} of {r.summary.cells} cells filled · {r.summary.verified} with a matching source excerpt (✓). Check that the excerpt supports the answer.</p>
+      <div className="grid-3">
+        <Field label="Search rows"><input className="input" value={q} onChange={e => setQ(e.target.value)} /></Field>
+        <Field label="Show rows with"><select className="select" value={filter} onChange={e => setFilter(e.target.value)}>
+          <option value="">All answers</option><option value="unverified">Unmatched quotes</option>
+          <option value="not_found">Missing answers</option><option value="verified">Matched quotes</option>
+          <option value="unavailable">Extraction failed</option>
+        </select></Field>
+        <Field label="Sort by"><select className="select" value={sort} onChange={e => setSort(e.target.value)}>
+          <option value="">Document order</option>{r.columns.map(c => <option key={c}>{c}</option>)}
+        </select></Field>
+      </div>
+      <div className="row between wrap small">
+        <span>{rows.length} of {r.rows.length} documents · Excel includes answers, sources and column coverage</span>
+        <button className="btn" disabled={!rows.length} onClick={exportVisible}><Download />Visible rows to Excel</button>
+        <button className="btn" onClick={() => downloadFile('/analyses/' + a.id + '/export', 'sources.csv', { evidence: true }).catch(e => toast(e.message, { error: true }))}><Download />All answers and sources CSV</button>
+      </div>
       <div className="card table-wrap" style={{ maxHeight: '70vh' }}>
         <table className="grid-table">
           <thead><tr><th>Document</th>{r.columns.map((c) => <th key={c}>{c}</th>)}</tr></thead>
           <tbody>
-            {r.rows.map((row, ri) => (
+            {rows.map((row, ri) => (
               <tr key={ri}>
                 <td>{row.source?.type === 'draft' ? <Link className="link" to={`/lawyer/drafts/${row.source.id}`}>{row.document}</Link> : row.document}</td>
                 {r.columns.map((c) => {
                   const v = row.cells[c] || { value: '', status: 'not_found' }
                   return (
                     <td key={c} className={`cell ${v.status}`} onClick={() => setCell({ doc: row.document, col: c, ...v })}>
-                      {v.value || 'Not stated'}{v.status === 'verified' && <span className="cell-mark" title="Found word-for-word">✓</span>}
+                      {v.status === 'unavailable' ? 'Extraction failed' : v.value || 'No answer found'}{v.status === 'verified' && <span className="cell-mark" title="Supporting quote matched">✓</span>}
                     </td>
                   )
                 })}
@@ -419,7 +472,7 @@ function TableResult({ a }) {
       </div>
       {cell && (
         <Modal title={`${cell.col} · ${cell.doc}`} onClose={() => setCell(null)} footer={<button className="btn btn-primary" onClick={() => setCell(null)}>Close</button>}>
-          <p>{cell.value || 'Not stated in this document.'}</p>
+          <p>{cell.status === 'unavailable' ? 'Extraction failed. Check the source or rerun the review.' : cell.value || 'No answer found in the reviewed excerpts.'}</p>
           {cell.quote ? <div className="cite-quote">“{cell.quote}”{cell.ref && <span className="tiny muted"> - {cell.ref}</span>}</div>
             : cell.value ? <div className="notice">The supporting words couldn't be matched exactly in the document. Check this one yourself.</div> : null}
         </Modal>
@@ -430,6 +483,7 @@ function TableResult({ a }) {
 
 /* ---------------------------------------------------------------- compare */
 function CompareResult({ a }) {
+  const toast = useToast()
   const r = a.result
   const [view, setView] = useState('changes')
   const [onlySub, setOnlySub] = useState(true)
@@ -442,6 +496,12 @@ function CompareResult({ a }) {
   const s = r.summary
   return (
     <div className="col gap-16">
+      <div className="card card-pad row between wrap">
+        <div className="grow"><b>Continue in Word</b>
+          <p className="small muted">Accept or reject edits in a fresh copy of the extracted text. Check formatting and OCR against the originals.</p></div>
+        <button className="btn" onClick={() => downloadFile('/analyses/' + a.id + '/export', 'tracked.docx', { tracked: true })
+          .catch(e => toast(e.message, { error: true }))}><Download />Tracked changes</button>
+      </div>
       <div className="grid-4">
         <div className="stat"><span className="lbl">Substantive</span><span className="num">{s.substantive}</span></div>
         <div className="stat"><span className="lbl">Modified clauses</span><span className="num">{s.modified}</span></div>
@@ -496,7 +556,7 @@ function TranslateResult({ a }) {
     <div className="col gap-16">
       <div className="row between wrap">
         <span className="small muted">{r.summary.paragraphs} paragraphs{r.summary.flagged ? ` · ${r.summary.flagged} to check` : ''}</span>
-        <div className="row">
+        <div className="row wrap">
           {r.summary.flagged > 0 && <label className="check row gap-8 small"><input type="checkbox" checked={onlyFlagged} onChange={(e) => setOnlyFlagged(e.target.checked)} />Only paragraphs to check</label>}
           <button className="btn btn-primary" onClick={toDraft}><PenLine />Edit as a draft</button>
         </div>
@@ -505,7 +565,9 @@ function TranslateResult({ a }) {
         {pairs.map((p) => (
           <div key={p.i} className={`pair ${p.checked ? '' : 'flag'}`}>
             <div className="muted">{p.source}</div>
-            <div>{p.translation}{!p.checked && <div className="tiny muted mt-4">Check this paragraph - it may not have translated fully.</div>}</div>
+            <div>{p.translation}{!p.checked && <div className="small mt-4">
+              {(p.flags || ['Check for untranslated text']).map(flag => <p key={flag}>{flag}</p>)}
+            </div>}</div>
           </div>
         ))}
       </div>

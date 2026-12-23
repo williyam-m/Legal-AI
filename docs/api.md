@@ -1,5 +1,7 @@
 # API reference
 
+See the [practice API and storage guide](practice-operations.md#api-and-storage) for contract approvals, templates, workflow runs, docket and court monitoring, dispatches, private document notes and review exports.
+
 Base path: `/api`. Interactive schema at `/api/docs` (disabled when `APP_ENV=production`).
 
 **Authentication.** `Authorization: Bearer <access token>` (15 min). Obtain one from `/auth/login`, `/auth/register`, `/auth/accept-invite` or `/auth/refresh` (uses the `httpOnly` refresh cookie). Roles include `client`, `lawyer` and `staff`. Practice endpoints here include authorized staff, subject to owner restrictions.
